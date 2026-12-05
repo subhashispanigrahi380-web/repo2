@@ -1,4 +1,4 @@
-"""Simple Healthcare RAG Engine using Pure-Python BM25 + Gemini Embeddings/TF-IDF and Gemini."""
+"""Healthcare RAG Engine: Cleaning, Recursive Chunking, Metadata, Hybrid Search & Reranking."""
 
 from __future__ import annotations
 
@@ -17,6 +17,11 @@ from google.genai import types
 from pypdf import PdfReader
 
 from backend.config import settings
+
+try:
+    import pymupdf  # type: ignore[import-not-found]
+except ImportError:
+    pymupdf = None
 
 CLINICAL_DISCLAIMER = (
     "Educational clinical decision-support prototype only. "
@@ -60,11 +65,12 @@ class Chunk:
     section: str
     text: str
     char_count: int
+    page_number: int | None = None
 
 
 @dataclass
 class RetrievedChunk:
-    """A retrieved passage with hybrid similarity score."""
+    """A retrieved & reranked passage with stage scores and metadata."""
 
     chunk_id: str
     doc_id: str
@@ -74,6 +80,8 @@ class RetrievedChunk:
     score: float
     bm25_score: float
     semantic_score: float
+    rerank_score: float = 0.0
+    page_number: int | None = None
 
 
 def tokenize(text: str) -> list[str]:
@@ -176,31 +184,6 @@ class PureTfidf:
         ]
 
 
-def split_long_text(text: str, max_chars: int = 650, overlap: int = 100) -> list[str]:
-    """Split a long section into overlapping character windows on sentence/word boundaries."""
-    cleaned = text.strip()
-    if len(cleaned) <= max_chars:
-        return [cleaned] if cleaned else []
-
-    parts: list[str] = []
-    start = 0
-    while start < len(cleaned):
-        end = min(start + max_chars, len(cleaned))
-        if end < len(cleaned):
-            split_at = cleaned.rfind(". ", start + max_chars // 2, end)
-            if split_at == -1:
-                split_at = cleaned.rfind(" ", start + max_chars // 2, end)
-            if split_at > start:
-                end = split_at + 1
-        snippet = cleaned[start:end].strip()
-        if snippet:
-            parts.append(snippet)
-        if end >= len(cleaned):
-            break
-        start = max(end - overlap, start + 1)
-    return parts
-
-
 def normalize_pdf_pua(text: str) -> str:
     """Decode Private Use Area (U+F020..U+F07E) font-shifted PDF glyphs back to ASCII."""
     return "".join(
@@ -208,31 +191,122 @@ def normalize_pdf_pua(text: str) -> str:
     )
 
 
-def read_document_text(path: Path) -> str:
-    """Extract text from .md, .txt, or .pdf files."""
-    suffix = path.suffix.lower()
-    if suffix == ".pdf":
-        reader = PdfReader(str(path))
-        pages = [normalize_pdf_pua(page.extract_text() or "") for page in reader.pages]
-        return "\n\n".join(pages).strip()
-    return path.read_text(encoding="utf-8", errors="ignore").strip()
+def clean_text(text: str) -> str:
+    """Clean control chars, repeated spaces, and noisy line breaks while keeping structure."""
+    normalized = normalize_pdf_pua(text).replace("\r\n", "\n").replace("\r", "\n")
+    normalized = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", " ", normalized)
+    normalized = re.sub(r"[ \t]{2,}", " ", normalized)
+    normalized = re.sub(r"\n{3,}", "\n\n", normalized)
+    return normalized.strip()
+
+
+def recursive_split_text(
+    text: str,
+    max_chars: int = 650,
+    overlap: int = 100,
+    separators: tuple[str, ...] = ("\n\n", "\n", ". ", " "),
+) -> list[str]:
+    """Recursively split text along natural boundaries with sliding-window overlap."""
+    cleaned = text.strip()
+    if not cleaned:
+        return []
+    if len(cleaned) <= max_chars:
+        return [cleaned]
+
+    sep = ""
+    for candidate in separators:
+        if candidate in cleaned:
+            sep = candidate
+            break
+
+    if not sep:
+        parts: list[str] = []
+        start = 0
+        while start < len(cleaned):
+            end = min(start + max_chars, len(cleaned))
+            parts.append(cleaned[start:end].strip())
+            if end >= len(cleaned):
+                break
+            start = max(end - overlap, start + 1)
+        return [p for p in parts if p]
+
+    raw_units = cleaned.split(sep)
+    chunks: list[str] = []
+    current = ""
+    for unit in raw_units:
+        piece = unit if not current else f"{current}{sep}{unit}"
+        if len(piece) <= max_chars:
+            current = piece
+        else:
+            if current:
+                chunks.append(current.strip())
+            if len(unit) > max_chars:
+                next_seps = separators[separators.index(sep) + 1 :]
+                chunks.extend(recursive_split_text(unit, max_chars, overlap, next_seps))
+                current = ""
+            else:
+                tail = current[-overlap:].strip() if current and overlap > 0 else ""
+                current = f"{tail}{sep}{unit}".strip() if tail and len(tail) + len(unit) + len(sep) <= max_chars else unit
+
+    if current.strip():
+        chunks.append(current.strip())
+    return chunks
+
+
+def extract_pdf_pages(path: Path) -> list[tuple[int, str]]:
+    """Extract cleaned (page_number, text) pairs using PyMuPDF when available, else pypdf."""
+    pages: list[tuple[int, str]] = []
+    if pymupdf is not None:
+        with pymupdf.open(str(path)) as doc:
+            for idx, page in enumerate(doc, start=1):
+                txt = clean_text(page.get_text("text") or "")
+                if txt:
+                    pages.append((idx, txt))
+        return pages
+
+    reader = PdfReader(str(path))
+    for idx, page in enumerate(reader.pages, start=1):
+        txt = clean_text(page.extract_text() or "")
+        if txt:
+            pages.append((idx, txt))
+    return pages
 
 
 def parse_document_into_chunks(path: Path) -> list[Chunk]:
-    """Parse a healthcare document into section-aware chunks."""
-    raw = read_document_text(path)
+    """Parse a .pdf, .md, or .txt document into metadata-rich chunks."""
+    doc_id = path.name
+    stem = path.stem
+    title = stem.replace("_", " ").title()
+
+    if path.suffix.lower() == ".pdf":
+        chunks: list[Chunk] = []
+        idx = 0
+        for page_num, page_text in extract_pdf_pages(path):
+            for part in recursive_split_text(page_text):
+                idx += 1
+                contextual_text = f"{title} — Page {page_num}\n{part}"
+                chunks.append(
+                    Chunk(
+                        chunk_id=f"{stem}::p{page_num}::{idx:03d}",
+                        doc_id=doc_id,
+                        title=title,
+                        section=f"Page {page_num}",
+                        text=contextual_text,
+                        char_count=len(contextual_text),
+                        page_number=page_num,
+                    )
+                )
+        return chunks
+
+    raw = clean_text(path.read_text(encoding="utf-8", errors="ignore"))
     if not raw:
         return []
 
-    doc_id = path.name
-    stem = path.stem
-    lines = raw.splitlines()
-    title = stem.replace("_", " ").title()
     current_section = "Overview"
     section_buffers: list[tuple[str, str]] = []
     current_lines: list[str] = []
 
-    for line in lines:
+    for line in raw.splitlines():
         stripped = line.strip()
         if stripped.startswith("# ") and not stripped.startswith("## "):
             title = stripped[2:].strip() or title
@@ -248,10 +322,10 @@ def parse_document_into_chunks(path: Path) -> list[Chunk]:
     if current_lines:
         section_buffers.append((current_section, "\n".join(current_lines).strip()))
 
-    chunks: list[Chunk] = []
+    chunks = []
     idx = 0
     for section_name, body in section_buffers:
-        for part in split_long_text(body):
+        for part in recursive_split_text(body):
             idx += 1
             contextual_text = f"{title} — {section_name}\n{part}"
             chunks.append(
@@ -262,13 +336,14 @@ def parse_document_into_chunks(path: Path) -> list[Chunk]:
                     section=section_name,
                     text=contextual_text,
                     char_count=len(contextual_text),
+                    page_number=None,
                 )
             )
     return chunks
 
 
 class HealthcareRAG:
-    """In-memory hybrid RAG index with optional Gemini embeddings & Gemini generation."""
+    """In-memory hybrid RAG index with optional Gemini embeddings, reranker, & Gemini LLM."""
 
     def __init__(
         self,
@@ -405,8 +480,28 @@ class HealthcareRAG:
         """Current active hybrid retrieval backend."""
         return "hybrid_gemini_bm25" if self.chunk_embeddings is not None else "hybrid_tfidf_bm25"
 
+    @staticmethod
+    def _rerank_score(query_tokens: list[str], chunk_text: str, base_score: float) -> float:
+        """Stage-2 reranking score combining base hybrid score with query term & bigram coverage."""
+        q_terms = [t for t in query_tokens if t not in STOP_WORDS]
+        if not q_terms:
+            return base_score
+
+        chunk_tokens = tokenize(chunk_text)
+        chunk_set = set(chunk_tokens)
+        term_coverage = sum(1 for t in set(q_terms) if t in chunk_set) / max(len(set(q_terms)), 1)
+
+        q_bigrams = set(zip(q_terms, q_terms[1:]))
+        c_bigrams = set(zip(chunk_tokens, chunk_tokens[1:]))
+        bigram_overlap = (
+            sum(1 for bg in q_bigrams if bg in c_bigrams) / len(q_bigrams)
+            if q_bigrams
+            else term_coverage
+        )
+        return 0.55 * base_score + 0.30 * term_coverage + 0.15 * bigram_overlap
+
     def retrieve(self, query: str, top_k: int = 4) -> list[RetrievedChunk]:
-        """Retrieve the top-k most relevant chunks using hybrid scoring."""
+        """Retrieve candidate chunks via hybrid search and apply Stage-2 reranking."""
         if not self.chunks or not query.strip():
             return []
 
@@ -432,9 +527,19 @@ class HealthcareRAG:
         else:
             combined = [0.55 * b + 0.45 * s for b, s in zip(bm25_norm, semantic_norm)]
 
-        ranked_indices = sorted(range(len(combined)), key=lambda i: combined[i], reverse=True)[:top_k]
+        candidate_k = min(len(self.chunks), max(top_k * 2, 8))
+        candidate_indices = sorted(
+            range(len(combined)), key=lambda i: combined[i], reverse=True
+        )[:candidate_k]
+
+        reranked: list[tuple[float, int]] = []
+        for idx in candidate_indices:
+            r_score = self._rerank_score(tokens, self.chunks[idx].text, combined[idx])
+            reranked.append((r_score, idx))
+        reranked.sort(key=lambda pair: pair[0], reverse=True)
+
         results: list[RetrievedChunk] = []
-        for idx in ranked_indices:
+        for r_score, idx in reranked[:top_k]:
             chunk = self.chunks[idx]
             results.append(
                 RetrievedChunk(
@@ -446,6 +551,8 @@ class HealthcareRAG:
                     score=round(float(combined[idx]), 4),
                     bm25_score=round(float(bm25_raw[idx]), 4),
                     semantic_score=round(float(semantic_raw[idx]), 4),
+                    rerank_score=round(float(r_score), 4),
+                    page_number=chunk.page_number,
                 )
             )
         return results
@@ -453,8 +560,10 @@ class HealthcareRAG:
     def _build_prompt(self, question: str, retrieved: list[RetrievedChunk]) -> str:
         context_blocks = []
         for i, item in enumerate(retrieved, start=1):
+            page_tag = f" | Page: p. {item.page_number}" if item.page_number else ""
             context_blocks.append(
-                f"[Passage {i} | Source: {item.doc_id} | Section: {item.section} | Score: {item.score:.3f}]\n"
+                f"[Passage {i} | Source: {item.doc_id} | Section: {item.section}"
+                f"{page_tag} | Chunk: {item.chunk_id} | Rerank: {item.rerank_score:.3f}]\n"
                 f"{item.text}"
             )
         context_text = "\n\n---\n\n".join(context_blocks) if context_blocks else "No context passages found."
@@ -530,7 +639,7 @@ class HealthcareRAG:
         return citations
 
     def ask(self, question: str, top_k: int = 4, strict_kb: bool = False) -> dict[str, Any]:
-        """Run full Retrieve + Generate pipeline for a healthcare query."""
+        """Run full Retrieve -> Rerank -> Generate pipeline for a healthcare query."""
         started = time.perf_counter()
         retrieved = self.retrieve(question, top_k=top_k)
         answer = self.generate_answer(question, retrieved, strict_kb=strict_kb)
