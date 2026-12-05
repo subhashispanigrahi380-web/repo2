@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from backend.evals import load_eval_dataset, run_eval_suite
 from backend.main import get_eval_dataset, health, list_documents, serve_index
-from backend.rag import HealthcareRAG
+from backend.rag import HealthcareRAG, normalize_pdf_pua
 
 
 def test_kb_loading_and_chunking():
@@ -57,3 +57,8 @@ def test_fastapi_endpoints():
 
     eval_ds_res = get_eval_dataset()
     assert eval_ds_res["count"] == 11
+
+
+def test_pdf_pua_normalization():
+    garbled = "".join(chr(ord(c) + 0xF000) for c in "Report 46.00 mg/dL")
+    assert normalize_pdf_pua(garbled) == "Report 46.00 mg/dL"

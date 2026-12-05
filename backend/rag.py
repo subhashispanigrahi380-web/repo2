@@ -193,12 +193,19 @@ def split_long_text(text: str, max_chars: int = 650, overlap: int = 100) -> list
     return parts
 
 
+def normalize_pdf_pua(text: str) -> str:
+    """Decode Private Use Area (U+F020..U+F07E) font-shifted PDF glyphs back to ASCII."""
+    return "".join(
+        chr(ord(ch) - 0xF000) if 0xF020 <= ord(ch) <= 0xF07E else ch for ch in text
+    )
+
+
 def read_document_text(path: Path) -> str:
     """Extract text from .md, .txt, or .pdf files."""
     suffix = path.suffix.lower()
     if suffix == ".pdf":
         reader = PdfReader(str(path))
-        pages = [page.extract_text() or "" for page in reader.pages]
+        pages = [normalize_pdf_pua(page.extract_text() or "") for page in reader.pages]
         return "\n\n".join(pages).strip()
     return path.read_text(encoding="utf-8", errors="ignore").strip()
 
