@@ -557,7 +557,12 @@ class HealthcareRAG:
             )
         return results
 
-    def _build_prompt(self, question: str, retrieved: list[RetrievedChunk]) -> str:
+    def _build_prompt(
+        self,
+        question: str,
+        retrieved: list[RetrievedChunk],
+        history: list[dict[str, str]] | None = None,
+    ) -> str:
         context_blocks = []
         for i, item in enumerate(retrieved, start=1):
             page_tag = f" | Page: p. {item.page_number}" if item.page_number else ""
@@ -567,10 +572,24 @@ class HealthcareRAG:
                 f"{item.text}"
             )
         context_text = "\n\n---\n\n".join(context_blocks) if context_blocks else "No context passages found."
+
+        history_section = ""
+        if history:
+            recent = history[-10:]
+            turns = []
+            for turn in recent:
+                role = "User" if turn.get("role") == "user" else "Assistant"
+                content = str(turn.get("content", "")).strip()
+                if content:
+                    turns.append(f"{role}: {content[:800]}")
+            if turns:
+                history_section = "Previous Conversation:\n" + "\n".join(turns) + "\n\n"
+
         return (
+            f"{history_section}"
             f"Clinical Context:\n{context_text}\n\n"
-            f"User Question:\n{question}\n\n"
-            "Provide an evidence-based response strictly grounded in the Clinical Context above."
+            f"Current Question:\n{question}\n\n"
+            "Use the Previous Conversation (if relevant) and Clinical Context above to answer clearly."
         )
 
     def generate_answer(
@@ -578,11 +597,12 @@ class HealthcareRAG:
         question: str,
         retrieved: list[RetrievedChunk],
         strict_kb: bool = False,
+        history: list[dict[str, str]] | None = None,
     ) -> str:
         """Generate a clinical answer with Gemini, retrying gracefully on rate limits."""
         if not self.client:
             raise RuntimeError("GEMINI_API_KEY is not configured.")
-        prompt = self._build_prompt(question, retrieved)
+        prompt = self._build_prompt(question, retrieved, history=history)
         system_prompt = SYSTEM_PROMPT_STRICT if strict_kb else SYSTEM_PROMPT_HYBRID
         last_exc: Exception | None = None
         for attempt in range(4):
@@ -638,11 +658,32 @@ class HealthcareRAG:
                     citations.append({"doc_id": chunk.doc_id, "section": chunk.section})
         return citations
 
-    def ask(self, question: str, top_k: int = 4, strict_kb: bool = False) -> dict[str, Any]:
-        """Run full Retrieve -> Rerank -> Generate pipeline for a healthcare query."""
+    @staticmethod
+    def _build_retrieval_query(question: str, history: list[dict[str, str]] | None) -> str:
+        """Include the most recent user turn when the current question is a short follow-up."""
+        if not history:
+            return question
+        prev_users = [
+            str(t.get("content", "")).strip()
+            for t in history
+            if t.get("role") == "user" and str(t.get("content", "")).strip()
+        ]
+        if prev_users and len(question.split()) <= 10:
+            return f"{prev_users[-1]} {question}"
+        return question
+
+    def ask(
+        self,
+        question: str,
+        top_k: int = 4,
+        strict_kb: bool = False,
+        history: list[dict[str, str]] | None = None,
+    ) -> dict[str, Any]:
+        """Run full Retrieve -> Rerank -> Generate pipeline with optional conversation history."""
         started = time.perf_counter()
-        retrieved = self.retrieve(question, top_k=top_k)
-        answer = self.generate_answer(question, retrieved, strict_kb=strict_kb)
+        retrieval_query = self._build_retrieval_query(question, history)
+        retrieved = self.retrieve(retrieval_query, top_k=top_k)
+        answer = self.generate_answer(question, retrieved, strict_kb=strict_kb, history=history)
         latency_ms = round((time.perf_counter() - started) * 1000, 1)
         abstained = self.detect_abstention(answer)
         citations = self.extract_citations(answer, retrieved)

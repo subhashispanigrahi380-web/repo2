@@ -62,3 +62,17 @@ def test_fastapi_endpoints():
 def test_pdf_pua_normalization():
     garbled = "".join(chr(ord(c) + 0xF000) for c in "Report 46.00 mg/dL")
     assert normalize_pdf_pua(garbled) == "Report 46.00 mg/dL"
+
+
+def test_conversation_history_prompt_and_query():
+    rag = HealthcareRAG(api_key="", use_gemini_embeddings=False)
+    history = [
+        {"role": "user", "content": "What blood pressure defines Stage 2 hypertension?"},
+        {"role": "assistant", "content": "Stage 2 hypertension is 140/90 mmHg or higher."},
+    ]
+    expanded = rag._build_retrieval_query("What about follow-up?", history)
+    assert "Stage 2 hypertension" in expanded
+    chunks = rag.retrieve(expanded, top_k=2)
+    prompt = rag._build_prompt("What about follow-up?", chunks, history=history)
+    assert "Previous Conversation:" in prompt
+    assert "Stage 2 hypertension is 140/90" in prompt

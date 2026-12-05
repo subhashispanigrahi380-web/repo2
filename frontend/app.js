@@ -1,8 +1,9 @@
 const STORAGE_KEY = "carelens_chats_v1";
 
+const initialChats = loadChats();
 const state = {
-  chats: loadChats(),
-  activeChatId: null,
+  chats: initialChats,
+  activeChatId: initialChats.length ? initialChats[0].id : null,
   selectedDoc: null,
   isSending: false,
 };
@@ -260,6 +261,11 @@ async function sendMessage(overrideText = null) {
     chat = createChat(question);
   }
 
+  const history = chat.messages
+    .filter((m) => !m.pending && m.content)
+    .slice(-10)
+    .map((m) => ({ role: m.role, content: m.content }));
+
   chat.messages.push({ role: "user", content: question });
   chat.messages.push({ role: "assistant", pending: true });
   renderActiveChat();
@@ -271,7 +277,7 @@ async function sendMessage(overrideText = null) {
     const data = await fetchJson("/api/ask", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question, top_k: topK, strict_kb: strictKb }),
+      body: JSON.stringify({ question, top_k: topK, strict_kb: strictKb, history }),
     });
 
     chat.messages.pop();
