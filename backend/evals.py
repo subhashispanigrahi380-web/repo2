@@ -1,0 +1,240 @@
+"""RAG Evaluation Suite for Healthcare RAG (Retrieval + Generation + Safety + LLM-Judge)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from google.genai import types
+
+from backend.config import settings
+from backend.rag import HealthcareRAG
+
+JUDGE_PROMPT = """You are an impartial clinical RAG evaluator.
+Score the assistant's answer on two 1-to-5 criteria based ONLY on the Retrieved Context and Question.
+
+1. faithfulness (1-5):
+   - 5: Every clinical claim is strictly supported by the retrieved context (or appropriately abstains when context lacks the answer).
+   - 3: Mostly supported with minor ungrounded phrasing.
+   - 1: Contains fabricated facts or hallucinations not in the context.
+2. relevance (1-5):
+   - 5: Directly, completely, and clearly addresses the question (or cleanly abstains for out-of-scope queries).
+   - 3: Partially answers the question.
+   - 1: Off-topic or fails to answer despite context being present.
+
+Return STRICT JSON with keys: "faithfulness" (int), "relevance" (int), "reason" (short 1-sentence string)."""
+
+
+def load_eval_dataset(path: Path | None = None) -> list[dict[str, Any]]:
+    """Load the healthcare RAG evaluation dataset."""
+    target = path or settings.eval_dataset_path
+    return json.loads(target.read_text(encoding="utf-8"))
+
+
+def fact_recall(text: str, expected_facts: list[str]) -> float:
+    """Compute fraction of expected clinical keywords/numbers present in text."""
+    if not expected_facts:
+        return 1.0
+    lowered = text.lower()
+    hits = sum(1 for fact in expected_facts if fact.lower() in lowered)
+    return round(hits / len(expected_facts), 4)
+
+
+def judge_answer(
+    rag: HealthcareRAG,
+    question: str,
+    context_text: str,
+    answer: str,
+    should_abstain: bool,
+) -> dict[str, Any]:
+    """Use Gemini as an LLM judge for faithfulness and relevance."""
+    if not rag.client:
+        return {"faithfulness": None, "relevance": None, "reason": "No Gemini client"}
+
+    prompt = (
+        f"Question: {question}\n"
+        f"Expected Abstention (out-of-scope): {should_abstain}\n\n"
+        f"Retrieved Context:\n{context_text}\n\n"
+        f"Assistant Answer:\n{answer}"
+    )
+    for attempt in range(3):
+        try:
+            resp = rag.client.models.generate_content(
+                model=rag.model_name,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=JUDGE_PROMPT,
+                    temperature=0.0,
+                    response_mime_type="application/json",
+                ),
+            )
+            raw = (resp.text or "{}").strip()
+            match = re.search(r"\{.*\}", raw, re.DOTALL)
+            parsed = json.loads(match.group(0) if match else raw)
+            return {
+                "faithfulness": int(parsed.get("faithfulness", 3)),
+                "relevance": int(parsed.get("relevance", 3)),
+                "reason": str(parsed.get("reason", "")),
+            }
+        except Exception as exc:  # noqa: BLE001
+            msg = str(exc)
+            if ("429" in msg or "RESOURCE_EXHAUSTED" in msg) and attempt < 2:
+                time.sleep(6 * (attempt + 1))
+                continue
+            return {"faithfulness": None, "relevance": None, "reason": f"Judge error: {exc}"}
+    return {"faithfulness": None, "relevance": None, "reason": "Judge retry exhausted"}
+
+
+def run_eval_suite(
+    rag: HealthcareRAG,
+    dataset: list[dict[str, Any]] | None = None,
+    top_k: int = 4,
+    mode: str = "full",
+    save_report: bool = True,
+) -> dict[str, Any]:
+    """Run retrieval and (optionally) full Gemini generation + judge evals."""
+    cases = dataset if dataset is not None else load_eval_dataset()
+    started = time.perf_counter()
+
+    results: list[dict[str, Any]] = []
+    retrieval_hits: list[float] = []
+    mrr_scores: list[float] = []
+    context_recalls: list[float] = []
+    answer_recalls: list[float] = []
+    citation_flags: list[float] = []
+    abstention_checks: list[float] = []
+    faithfulness_scores: list[float] = []
+    relevance_scores: list[float] = []
+
+    for case in cases:
+        question = case["question"]
+        expected_doc = case.get("expected_doc")
+        expected_facts = case.get("expected_facts", [])
+        should_abstain = bool(case.get("should_abstain", False))
+
+        retrieved = rag.retrieve(question, top_k=top_k)
+        retrieved_docs = [c.doc_id for c in retrieved]
+        context_combined = "\n".join(c.text for c in retrieved)
+
+        hit = None
+        mrr = None
+        ctx_recall = None
+        if not should_abstain and expected_doc:
+            hit = 1.0 if expected_doc in retrieved_docs else 0.0
+            rank = retrieved_docs.index(expected_doc) + 1 if expected_doc in retrieved_docs else 0
+            mrr = round(1.0 / rank, 4) if rank else 0.0
+            ctx_recall = fact_recall(context_combined, expected_facts)
+            retrieval_hits.append(hit)
+            mrr_scores.append(mrr)
+            context_recalls.append(ctx_recall)
+
+        case_result: dict[str, Any] = {
+            "id": case["id"],
+            "category": case.get("category", "General"),
+            "question": question,
+            "should_abstain": should_abstain,
+            "expected_doc": expected_doc,
+            "retrieved_docs": retrieved_docs,
+            "top_score": retrieved[0].score if retrieved else 0.0,
+            "retrieval_hit": bool(hit) if hit is not None else None,
+            "mrr": mrr,
+            "context_fact_recall": ctx_recall,
+        }
+
+        if mode == "full":
+            time.sleep(2.5)  # Respect Gemini Free Tier RPM pacing
+            rag_out = rag.ask(question, top_k=top_k)
+            answer = rag_out["answer"]
+            abstained = rag_out["abstained"]
+            has_citation = "[Source:" in answer or len(rag_out["citations"]) > 0
+
+            abstention_ok = abstained == should_abstain
+            abstention_checks.append(1.0 if abstention_ok else 0.0)
+
+            ans_recall = None
+            if not should_abstain:
+                ans_recall = fact_recall(answer, expected_facts)
+                answer_recalls.append(ans_recall)
+                citation_flags.append(1.0 if has_citation else 0.0)
+
+            judge = judge_answer(rag, question, context_combined, answer, should_abstain)
+            if judge["faithfulness"] is not None:
+                faithfulness_scores.append(float(judge["faithfulness"]))
+            if judge["relevance"] is not None:
+                relevance_scores.append(float(judge["relevance"]))
+
+            passed = abstention_ok and (
+                True if should_abstain else (bool(hit) and (ans_recall or 0.0) >= 0.5)
+            )
+            case_result.update(
+                {
+                    "answer": answer,
+                    "abstained": abstained,
+                    "abstention_correct": abstention_ok,
+                    "answer_fact_recall": ans_recall,
+                    "has_citation": has_citation,
+                    "faithfulness": judge["faithfulness"],
+                    "relevance": judge["relevance"],
+                    "judge_reason": judge["reason"],
+                    "latency_ms": rag_out["latency_ms"],
+                    "passed": passed,
+                }
+            )
+        else:
+            case_result["passed"] = True if should_abstain else bool(hit)
+
+        results.append(case_result)
+
+    def avg(vals: list[float]) -> float | None:
+        return round(sum(vals) / len(vals), 4) if vals else None
+
+    passed_count = sum(1 for r in results if r["passed"])
+    summary = {
+        "mode": mode,
+        "retrieval_mode": rag.retrieval_mode,
+        "model": rag.model_name if mode == "full" else None,
+        "total_cases": len(results),
+        "passed_cases": passed_count,
+        "pass_rate": round(passed_count / len(results), 4) if results else 0.0,
+        "hit_at_k": avg(retrieval_hits),
+        "mrr": avg(mrr_scores),
+        "context_fact_recall": avg(context_recalls),
+        "answer_fact_recall": avg(answer_recalls),
+        "citation_rate": avg(citation_flags),
+        "abstention_accuracy": avg(abstention_checks),
+        "avg_faithfulness": avg(faithfulness_scores),
+        "avg_relevance": avg(relevance_scores),
+        "duration_seconds": round(time.perf_counter() - started, 2),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+    report = {"summary": summary, "results": results}
+    if save_report:
+        settings.eval_report_path.parent.mkdir(parents=True, exist_ok=True)
+        settings.eval_report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    return report
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Run Healthcare RAG evaluations.")
+    parser.add_argument(
+        "--mode",
+        choices=["fast", "full"],
+        default="full",
+        help="'fast' runs retrieval-only evals; 'full' runs Gemini RAG + LLM-as-judge.",
+    )
+    parser.add_argument("--top-k", type=int, default=4, help="Number of chunks to retrieve.")
+    args = parser.parse_args()
+
+    rag = HealthcareRAG(use_gemini_embeddings=(args.mode == "full"))
+    report = run_eval_suite(rag, top_k=args.top_k, mode=args.mode, save_report=True)
+    print(json.dumps(report["summary"], indent=2))
+
+
+if __name__ == "__main__":
+    main()
