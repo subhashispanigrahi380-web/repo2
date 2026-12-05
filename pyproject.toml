@@ -1,0 +1,17 @@
+[project]
+name = "carelens-healthcare-rag"
+version = "1.0.0"
+description = "Simple Healthcare RAG and Evaluation Suite with FastAPI, Gemini, and Vanilla JS"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn>=0.30.0",
+    "google-genai>=1.0.0",
+    "python-dotenv>=1.0.0",
+    "pydantic>=2.7.0",
+    "pypdf>=4.2.0",
+    "python-multipart>=0.0.9",
+]
+
+[tool.vercel]
+entrypoint = "backend.main:app"

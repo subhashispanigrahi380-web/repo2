@@ -11,6 +11,9 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
+IS_VERCEL = bool(os.getenv("VERCEL"))
+WRITABLE_DIR = Path("/tmp/carelens") if IS_VERCEL else BASE_DIR
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -18,9 +21,10 @@ class Settings:
 
     base_dir: Path = BASE_DIR
     kb_dir: Path = BASE_DIR / "data" / "healthcare_kb"
-    cache_path: Path = BASE_DIR / "data" / "index_cache.json"
+    upload_dir: Path = (WRITABLE_DIR / "healthcare_kb") if IS_VERCEL else (BASE_DIR / "data" / "healthcare_kb")
+    cache_path: Path = (WRITABLE_DIR / "index_cache.json") if IS_VERCEL else (BASE_DIR / "data" / "index_cache.json")
     eval_dataset_path: Path = BASE_DIR / "evals" / "eval_dataset.json"
-    eval_report_path: Path = BASE_DIR / "evals" / "latest_report.json"
+    eval_report_path: Path = (WRITABLE_DIR / "latest_report.json") if IS_VERCEL else (BASE_DIR / "evals" / "latest_report.json")
     frontend_dir: Path = BASE_DIR / "frontend"
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "").strip()
     gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()

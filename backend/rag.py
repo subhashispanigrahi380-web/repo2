@@ -1,22 +1,20 @@
-"""Simple Healthcare RAG Engine using Hybrid Retrieval (BM25 + Gemini Embeddings/TF-IDF) and Gemini."""
+"""Simple Healthcare RAG Engine using Pure-Python BM25 + Gemini Embeddings/TF-IDF and Gemini."""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import time
+from collections import Counter
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 from google import genai
 from google.genai import types
 from pypdf import PdfReader
-from rank_bm25 import BM25Okapi
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import cosine_similarity
 
 from backend.config import settings
 
@@ -37,6 +35,11 @@ Rules you MUST follow:
    "Insufficient evidence in the provided medical knowledge base to answer this question."
    and briefly explain what topic would be needed.
 5. Keep the response concise, well-structured, and clinically clear."""
+
+STOP_WORDS = {
+    "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "has", "have",
+    "in", "is", "it", "of", "on", "or", "that", "the", "to", "was", "were", "will", "with",
+}
 
 
 @dataclass
@@ -66,19 +69,103 @@ class RetrievedChunk:
 
 
 def tokenize(text: str) -> list[str]:
-    """Lowercase alphanumeric tokenizer preserving clinical tokens like hba1c or 180."""
+    """Lowercase alphanumeric tokenizer preserving clinical tokens like hba1c or 180/120."""
     return re.findall(r"[a-z0-9]+(?:[./-][a-z0-9]+)*", text.lower())
 
 
-def min_max_normalize(values: np.ndarray) -> np.ndarray:
-    """Normalize a 1D score array into [0, 1]."""
-    if values.size == 0:
-        return values
-    vmin = float(values.min())
-    vmax = float(values.max())
+def min_max_normalize(values: list[float]) -> list[float]:
+    """Normalize a 1D score list into [0, 1]."""
+    if not values:
+        return []
+    vmin = min(values)
+    vmax = max(values)
     if vmax - vmin < 1e-9:
-        return np.ones_like(values, dtype=float) if vmax > 0 else np.zeros_like(values, dtype=float)
-    return (values - vmin) / (vmax - vmin)
+        return [1.0 if vmax > 0 else 0.0 for _ in values]
+    return [(v - vmin) / (vmax - vmin) for v in values]
+
+
+def cosine_similarity_vec(a: list[float], b: list[float]) -> float:
+    """Compute cosine similarity between two dense vectors."""
+    dot = sum(x * y for x, y in zip(a, b))
+    norm_a = math.sqrt(sum(x * x for x in a))
+    norm_b = math.sqrt(sum(y * y for y in b))
+    if norm_a < 1e-12 or norm_b < 1e-12:
+        return 0.0
+    return dot / (norm_a * norm_b)
+
+
+class PureBM25:
+    """Lightweight, zero-dependency Okapi BM25 retriever."""
+
+    def __init__(self, corpus_tokens: list[list[str]], k1: float = 1.5, b: float = 0.75) -> None:
+        self.k1 = k1
+        self.b = b
+        self.corpus_size = len(corpus_tokens)
+        self.doc_freqs: list[Counter[str]] = [Counter(doc) for doc in corpus_tokens]
+        self.doc_lens = [len(doc) for doc in corpus_tokens]
+        self.avg_len = sum(self.doc_lens) / self.corpus_size if self.corpus_size else 1.0
+
+        df: Counter[str] = Counter()
+        for counts in self.doc_freqs:
+            for term in counts:
+                df[term] += 1
+
+        self.idf: dict[str, float] = {
+            term: math.log(1.0 + (self.corpus_size - freq + 0.5) / (freq + 0.5))
+            for term, freq in df.items()
+        }
+
+    def get_scores(self, query_tokens: list[str]) -> list[float]:
+        scores: list[float] = []
+        for idx, counts in enumerate(self.doc_freqs):
+            doc_len = self.doc_lens[idx]
+            score = 0.0
+            for term in query_tokens:
+                tf = counts.get(term, 0)
+                if tf == 0:
+                    continue
+                idf = self.idf.get(term, 0.0)
+                denom = tf + self.k1 * (1.0 - self.b + self.b * (doc_len / self.avg_len))
+                score += idf * ((tf * (self.k1 + 1.0)) / max(denom, 1e-9))
+            scores.append(score)
+        return scores
+
+
+class PureTfidf:
+    """Lightweight TF-IDF cosine scorer used when Gemini embeddings are unavailable."""
+
+    def __init__(self, corpus_tokens: list[list[str]]) -> None:
+        filtered = [[t for t in doc if t not in STOP_WORDS] for doc in corpus_tokens]
+        n = len(filtered)
+        df: Counter[str] = Counter()
+        for doc in filtered:
+            for term in set(doc):
+                df[term] += 1
+        self.idf: dict[str, float] = {
+            term: math.log((1.0 + n) / (1.0 + freq)) + 1.0 for term, freq in df.items()
+        }
+        self.doc_vectors = [self._vectorize(doc) for doc in filtered]
+
+    def _vectorize(self, tokens: list[str]) -> dict[str, float]:
+        counts = Counter(tokens)
+        vec: dict[str, float] = {}
+        for term, tf in counts.items():
+            if term in self.idf:
+                vec[term] = (1.0 + math.log(tf)) * self.idf[term]
+        norm = math.sqrt(sum(v * v for v in vec.values()))
+        if norm > 1e-12:
+            for term in vec:
+                vec[term] /= norm
+        return vec
+
+    def get_scores(self, query_tokens: list[str]) -> list[float]:
+        q_vec = self._vectorize([t for t in query_tokens if t not in STOP_WORDS])
+        if not q_vec:
+            return [0.0 for _ in self.doc_vectors]
+        return [
+            sum(q_val * d_vec.get(term, 0.0) for term, q_val in q_vec.items())
+            for d_vec in self.doc_vectors
+        ]
 
 
 def split_long_text(text: str, max_chars: int = 650, overlap: int = 100) -> list[str]:
@@ -171,6 +258,7 @@ class HealthcareRAG:
     def __init__(
         self,
         kb_dir: Path | None = None,
+        upload_dir: Path | None = None,
         cache_path: Path | None = None,
         api_key: str | None = None,
         model_name: str | None = None,
@@ -178,6 +266,7 @@ class HealthcareRAG:
         use_gemini_embeddings: bool = True,
     ) -> None:
         self.kb_dir = kb_dir or settings.kb_dir
+        self.upload_dir = upload_dir or settings.upload_dir
         self.cache_path = cache_path or settings.cache_path
         self.api_key = (api_key if api_key is not None else settings.gemini_api_key).strip()
         self.model_name = model_name or settings.gemini_model
@@ -187,10 +276,9 @@ class HealthcareRAG:
         self.client = genai.Client(api_key=self.api_key) if self.api_key else None
         self.chunks: list[Chunk] = []
         self.documents: list[dict[str, Any]] = []
-        self.bm25: BM25Okapi | None = None
-        self.tfidf_vectorizer: TfidfVectorizer | None = None
-        self.tfidf_matrix: Any = None
-        self.chunk_embeddings: np.ndarray | None = None
+        self.bm25: PureBM25 | None = None
+        self.tfidf: PureTfidf | None = None
+        self.chunk_embeddings: list[list[float]] | None = None
         self.embedding_cache: dict[str, list[float]] = self._load_embedding_cache()
         self.last_embedding_error: str | None = None
 
@@ -208,12 +296,14 @@ class HealthcareRAG:
         return {}
 
     def _save_embedding_cache(self) -> None:
-        self.cache_path.parent.mkdir(parents=True, exist_ok=True)
-        self.cache_path.write_text(json.dumps(self.embedding_cache), encoding="utf-8")
+        try:
+            self.cache_path.parent.mkdir(parents=True, exist_ok=True)
+            self.cache_path.write_text(json.dumps(self.embedding_cache), encoding="utf-8")
+        except OSError:
+            pass
 
     def _cache_key(self, text: str) -> str:
-        digest = hashlib.sha256(f"{self.embed_model}::{text}".encode("utf-8")).hexdigest()
-        return digest
+        return hashlib.sha256(f"{self.embed_model}::{text}".encode("utf-8")).hexdigest()
 
     def _embed_texts(self, texts: list[str]) -> list[list[float]] | None:
         if not self.client or not self.use_gemini_embeddings or not texts:
@@ -254,13 +344,16 @@ class HealthcareRAG:
         return [results[i] for i in range(len(texts))]
 
     def rebuild_index(self) -> dict[str, Any]:
-        """Scan knowledge base directory and rebuild lexical and vector indexes."""
-        self.kb_dir.mkdir(parents=True, exist_ok=True)
+        """Scan knowledge base directories and rebuild lexical and vector indexes."""
         supported_exts = {".md", ".txt", ".pdf"}
-        files = sorted(
-            p for p in self.kb_dir.iterdir() if p.is_file() and p.suffix.lower() in supported_exts
-        )
+        file_map: dict[str, Path] = {}
+        for directory in (self.kb_dir, self.upload_dir):
+            if directory.exists():
+                for path in sorted(directory.iterdir()):
+                    if path.is_file() and path.suffix.lower() in supported_exts:
+                        file_map[path.name] = path
 
+        files = [file_map[name] for name in sorted(file_map)]
         self.chunks = []
         self.documents = []
         for path in files:
@@ -278,15 +371,12 @@ class HealthcareRAG:
 
         if self.chunks:
             tokenized_corpus = [tokenize(c.text) for c in self.chunks]
-            self.bm25 = BM25Okapi(tokenized_corpus)
-            self.tfidf_vectorizer = TfidfVectorizer(ngram_range=(1, 2), stop_words="english")
-            self.tfidf_matrix = self.tfidf_vectorizer.fit_transform([c.text for c in self.chunks])
-            embeddings = self._embed_texts([c.text for c in self.chunks])
-            self.chunk_embeddings = np.array(embeddings, dtype=float) if embeddings else None
+            self.bm25 = PureBM25(tokenized_corpus)
+            self.tfidf = PureTfidf(tokenized_corpus)
+            self.chunk_embeddings = self._embed_texts([c.text for c in self.chunks])
         else:
             self.bm25 = None
-            self.tfidf_vectorizer = None
-            self.tfidf_matrix = None
+            self.tfidf = None
             self.chunk_embeddings = None
 
         return {
@@ -306,33 +396,31 @@ class HealthcareRAG:
             return []
 
         tokens = tokenize(query)
-        bm25_raw = np.array(self.bm25.get_scores(tokens) if self.bm25 else np.zeros(len(self.chunks)))
+        bm25_raw = self.bm25.get_scores(tokens) if self.bm25 else [0.0] * len(self.chunks)
         bm25_norm = min_max_normalize(bm25_raw)
 
-        semantic_raw = np.zeros(len(self.chunks), dtype=float)
+        semantic_raw = [0.0] * len(self.chunks)
         used_gemini = False
         if self.chunk_embeddings is not None and self.client is not None:
             query_vecs = self._embed_texts([query])
             if query_vecs:
-                q_vec = np.array(query_vecs[0], dtype=float)
-                norms = np.linalg.norm(self.chunk_embeddings, axis=1) * (np.linalg.norm(q_vec) + 1e-12)
-                semantic_raw = np.dot(self.chunk_embeddings, q_vec) / np.maximum(norms, 1e-12)
+                q_vec = query_vecs[0]
+                semantic_raw = [cosine_similarity_vec(emb, q_vec) for emb in self.chunk_embeddings]
                 used_gemini = True
 
-        if not used_gemini and self.tfidf_vectorizer is not None:
-            q_tfidf = self.tfidf_vectorizer.transform([query])
-            semantic_raw = cosine_similarity(q_tfidf, self.tfidf_matrix).flatten()
+        if not used_gemini and self.tfidf is not None:
+            semantic_raw = self.tfidf.get_scores(tokens)
 
         semantic_norm = min_max_normalize(semantic_raw)
         if used_gemini:
-            combined = 0.40 * bm25_norm + 0.60 * semantic_norm
+            combined = [0.40 * b + 0.60 * s for b, s in zip(bm25_norm, semantic_norm)]
         else:
-            combined = 0.55 * bm25_norm + 0.45 * semantic_norm
+            combined = [0.55 * b + 0.45 * s for b, s in zip(bm25_norm, semantic_norm)]
 
-        ranked_indices = np.argsort(combined)[::-1][:top_k]
+        ranked_indices = sorted(range(len(combined)), key=lambda i: combined[i], reverse=True)[:top_k]
         results: list[RetrievedChunk] = []
         for idx in ranked_indices:
-            chunk = self.chunks[int(idx)]
+            chunk = self.chunks[idx]
             results.append(
                 RetrievedChunk(
                     chunk_id=chunk.chunk_id,

@@ -122,7 +122,7 @@ async def upload_document(file: UploadFile = File(...)) -> dict[str, Any]:
     if len(content) > 5 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="File exceeds 5 MB limit.")
 
-    target_path = settings.kb_dir / safe_name
+    target_path = settings.upload_dir / safe_name
     target_path.parent.mkdir(parents=True, exist_ok=True)
     target_path.write_bytes(content)
 

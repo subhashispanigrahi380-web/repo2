@@ -215,8 +215,11 @@ def run_eval_suite(
 
     report = {"summary": summary, "results": results}
     if save_report:
-        settings.eval_report_path.parent.mkdir(parents=True, exist_ok=True)
-        settings.eval_report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        try:
+            settings.eval_report_path.parent.mkdir(parents=True, exist_ok=True)
+            settings.eval_report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        except OSError:
+            pass
     return report
 
 
