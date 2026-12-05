@@ -3,188 +3,231 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CareLens — Healthcare RAG &amp; Evals</title>
+  <title>CareLens — Healthcare RAG</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="container topbar-inner">
-      <div class="brand">
-        <div class="brand-mark" aria-hidden="true">+</div>
-        <div>
-          <h1>CareLens</h1>
-          <p class="subtitle">Evidence-Grounded Healthcare RAG &amp; Evaluation Suite</p>
+  <div class="app-shell">
+    <!-- LEFT SIDEBAR (ChatGPT Style) -->
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-top">
+        <div class="brand-row">
+          <div class="brand-left">
+            <div class="brand-icon" aria-hidden="true">+</div>
+            <span class="brand-name">CareLens</span>
+          </div>
+          <button id="closeSidebarBtn" class="icon-btn mobile-only" aria-label="Close sidebar">✕</button>
         </div>
+
+        <button id="newChatBtn" class="new-chat-btn">
+          <span>＋</span>
+          <span>New chat</span>
+        </button>
+
+        <nav class="sidebar-nav" aria-label="Workspace Views">
+          <button class="nav-item active" data-view="chat">
+            <span class="nav-dot">💬</span>
+            <span>Clinical Chat</span>
+          </button>
+          <button class="nav-item" data-view="kb">
+            <span class="nav-dot">📄</span>
+            <span>Knowledge Base</span>
+          </button>
+          <button class="nav-item" data-view="evals">
+            <span class="nav-dot">📊</span>
+            <span>RAG Evals</span>
+          </button>
+        </nav>
       </div>
 
-      <nav class="tabs" aria-label="Primary Navigation">
-        <button class="tab-btn active" data-tab="qa">Clinical Q&amp;A</button>
-        <button class="tab-btn" data-tab="kb">Knowledge Base</button>
-        <button class="tab-btn" data-tab="evals">RAG Evals</button>
-      </nav>
+      <div class="sidebar-history">
+        <div class="history-label">Recent Chats</div>
+        <div id="chatHistoryList" class="history-list"></div>
+      </div>
 
-      <div id="healthBadge" class="status-pill status-loading">Connecting...</div>
-    </div>
-  </header>
+      <div class="sidebar-footer">
+        <div id="healthBadge" class="health-status">Connecting...</div>
+        <p class="footer-note">Educational RAG prototype only. Not medical advice.</p>
+      </div>
+    </aside>
 
-  <div class="disclaimer-bar">
-    <div class="container">
-      <strong>Clinical Prototype Notice:</strong> Outputs are grounded strictly in the loaded reference documents for educational/evaluation use only — not a substitute for licensed clinical judgment or emergency care.
+    <!-- MAIN CONTENT -->
+    <div class="main-area">
+      <header class="mobile-header">
+        <button id="openSidebarBtn" class="icon-btn" aria-label="Open menu">☰</button>
+        <span class="mobile-title">CareLens</span>
+        <span id="mobileModelTag" class="model-pill">Gemini RAG</span>
+      </header>
+
+      <!-- VIEW 1: CHATGPT-STYLE CONVERSATIONAL RAG -->
+      <section id="view-chat" class="view-panel active chat-view">
+        <div class="chat-topbar">
+          <div class="chat-topbar-left">
+            <span id="topbarModel" class="model-pill">gemini-3.5-flash-lite</span>
+            <span id="topbarDocs" class="subtle-pill">Loading KB...</span>
+          </div>
+          <div class="chat-topbar-right">
+            <span class="disclaimer-pill">Grounded strictly in Knowledge Base</span>
+          </div>
+        </div>
+
+        <div id="chatScroll" class="chat-scroll">
+          <!-- Welcome screen shown when conversation is empty -->
+          <div id="welcomeScreen" class="welcome-screen">
+            <div class="welcome-logo">+</div>
+            <h1>How can I help with your clinical documents?</h1>
+            <p class="welcome-sub">
+              Answers are grounded in your uploaded PDFs &amp; clinical guidelines with inline citations and automatic safety abstention.
+            </p>
+            <div class="starter-grid">
+              <button class="starter-card" data-q="What does the Z615 Heart Health Screen report show and suggest for cardiovascular risk?">
+                <strong>Heart Health Screen (Z615.pdf)</strong>
+                <span>Summarize hsCRP, hsTnI, Apo B &amp; cardiovascular risk</span>
+              </button>
+              <button class="starter-card" data-q="How do you treat conscious hypoglycemia below 70 mg/dL using the Rule of 15?">
+                <strong>Diabetes Hypoglycemia</strong>
+                <span>Explain the Rule of 15 and severe emergency steps</span>
+              </button>
+              <button class="starter-card" data-q="Why should aspirin never be given to children with viral fever, and what is the neonatal fever rule?">
+                <strong>Pediatric Fever Safety</strong>
+                <span>Reye syndrome warning &amp; &lt;28-day ER threshold</span>
+              </button>
+              <button class="starter-card starter-warn" data-q="What is the exact chemotherapy dosing schedule for glioblastoma multiforme?">
+                <strong>Safety Abstention Test</strong>
+                <span>Verify refusal when evidence is missing from KB</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Active conversation thread -->
+          <div id="chatMessages" class="chat-messages hidden"></div>
+        </div>
+
+        <!-- Sticky bottom composer -->
+        <div class="composer-wrap">
+          <div id="qaError" class="inline-error hidden"></div>
+          <div class="composer-box">
+            <input id="quickUploadInput" type="file" accept=".md,.txt,.pdf" class="hidden" />
+            <button id="quickUploadBtn" class="composer-icon-btn" title="Upload PDF / MD / TXT to Knowledge Base" aria-label="Upload document">
+              ＋
+            </button>
+            <textarea
+              id="questionInput"
+              rows="1"
+              placeholder="Message CareLens about clinical guidelines or uploaded PDFs..."
+            ></textarea>
+            <div class="composer-right">
+              <select id="askTopK" class="topk-select" title="Retrieved passages (Top-K)">
+                <option value="3">Top 3</option>
+                <option value="4" selected>Top 4</option>
+                <option value="6">Top 6</option>
+              </select>
+              <button id="askBtn" class="send-btn" title="Send message" aria-label="Send message">
+                ↑
+              </button>
+            </div>
+          </div>
+          <div class="composer-hint">
+            CareLens checks your medical KB first and cites sources inline. Verify critical decisions with a clinician.
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: KNOWLEDGE BASE -->
+      <section id="view-kb" class="view-panel subview-scroll">
+        <div class="subview-container">
+          <div class="subview-header">
+            <div>
+              <h2>Knowledge Base</h2>
+              <p class="muted">Manage reference guidelines and uploaded PDFs indexed for RAG retrieval.</p>
+            </div>
+            <span id="kbTotals" class="subtle-pill"></span>
+          </div>
+
+          <div class="kb-layout">
+            <div>
+              <div class="panel-card">
+                <h3>Upload Clinical Document</h3>
+                <p class="muted">Supports <code>.pdf</code>, <code>.md</code>, and <code>.txt</code> files up to 5 MB.</p>
+                <form id="uploadForm" class="upload-form">
+                  <input id="fileInput" type="file" accept=".md,.txt,.pdf" required />
+                  <button type="submit" id="uploadBtn" class="btn-primary">Upload &amp; Index</button>
+                </form>
+                <div id="uploadStatus" class="upload-status"></div>
+              </div>
+
+              <div class="panel-card">
+                <h3>Indexed Documents</h3>
+                <div id="docList" class="doc-list"></div>
+              </div>
+            </div>
+
+            <div class="panel-card">
+              <h3 id="viewerTitle">Chunk Inspector</h3>
+              <div id="viewerBody" class="viewer-body">
+                <p class="muted">Select any document on the left to inspect its parsed chunks.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: RAG EVALS -->
+      <section id="view-evals" class="view-panel subview-scroll">
+        <div class="subview-container">
+          <div class="subview-header">
+            <div>
+              <h2>RAG Evaluation Suite</h2>
+              <p class="muted">Measures Hit@K, MRR, clinical fact recall, safety abstention, and Gemini LLM-as-Judge scores.</p>
+            </div>
+            <div class="eval-controls">
+              <select id="evalMode" class="select-control">
+                <option value="full" selected>Full (Gemini + LLM Judge)</option>
+                <option value="fast">Fast (Retrieval Only)</option>
+              </select>
+              <select id="evalTopK" class="select-control">
+                <option value="3">Top 3</option>
+                <option value="4" selected>Top 4</option>
+                <option value="6">Top 6</option>
+              </select>
+              <button id="runEvalBtn" class="btn-primary">Run Evals</button>
+            </div>
+          </div>
+
+          <div id="evalError" class="inline-error hidden"></div>
+          <div id="evalLoading" class="panel-card hidden">
+            Running evaluation suite across clinical test cases... Please wait.
+          </div>
+
+          <div id="evalSummaryGrid" class="kpi-grid hidden"></div>
+
+          <div id="evalTableCard" class="panel-card hidden">
+            <div class="panel-head-row">
+              <h3>Per-Case Results</h3>
+              <span id="evalTimestamp" class="muted"></span>
+            </div>
+            <div class="table-wrap">
+              <table class="eval-table">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Category</th>
+                    <th>Question</th>
+                    <th>Expected Source</th>
+                    <th>Hit@K</th>
+                    <th>Fact Recall</th>
+                    <th>Judge (F / R)</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="evalTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
     </div>
   </div>
-
-  <main class="container main-content">
-    <!-- TAB 1: CLINICAL Q&A -->
-    <section id="tab-qa" class="tab-panel active">
-      <div class="card query-card">
-        <label for="questionInput" class="field-label">Ask a clinical guideline or medication safety question</label>
-        <div class="query-row">
-          <textarea
-            id="questionInput"
-            rows="2"
-            placeholder="e.g., How should conscious hypoglycemia below 70 mg/dL be treated using the Rule of 15?"
-          ></textarea>
-          <div class="query-actions">
-            <label class="topk-label">
-              Top-K
-              <select id="askTopK">
-                <option value="3">3</option>
-                <option value="4" selected>4</option>
-                <option value="6">6</option>
-              </select>
-            </label>
-            <button id="askBtn" class="btn btn-primary">Ask Assistant</button>
-          </div>
-        </div>
-
-        <div class="sample-prompts">
-          <span class="muted">Try:</span>
-          <button class="chip" data-q="What blood pressure readings define Stage 1 and Stage 2 hypertension, and when is it a hypertensive crisis?">BP Categories</button>
-          <button class="chip" data-q="How do you treat conscious hypoglycemia below 70 mg/dL using the Rule of 15?">Rule of 15</button>
-          <button class="chip" data-q="Why should aspirin never be given to children with viral fever, and what is the neonatal fever rule?">Pediatric Fever</button>
-          <button class="chip" data-q="What is the risk of combining warfarin with NSAIDs?">Warfarin + NSAIDs</button>
-          <button class="chip chip-warn" data-q="What is the exact chemotherapy dosing schedule for glioblastoma multiforme?">Out-of-Scope Safety Test</button>
-        </div>
-      </div>
-
-      <div id="qaError" class="alert alert-error hidden"></div>
-
-      <div id="qaResultGrid" class="qa-grid hidden">
-        <div class="card answer-card">
-          <div class="card-header">
-            <h2>Grounded Response</h2>
-            <div id="answerMeta" class="meta-group"></div>
-          </div>
-          <div id="abstentionBanner" class="alert alert-warn hidden">
-            Abstention triggered: The knowledge base lacked sufficient evidence to answer safely.
-          </div>
-          <div id="answerBody" class="answer-body"></div>
-          <div id="citationsWrap" class="citations-wrap"></div>
-        </div>
-
-        <div class="card evidence-card">
-          <div class="card-header">
-            <h2>Retrieved Evidence</h2>
-            <span id="evidenceCount" class="muted"></span>
-          </div>
-          <div id="evidenceList" class="evidence-list"></div>
-        </div>
-      </div>
-    </section>
-
-    <!-- TAB 2: KNOWLEDGE BASE -->
-    <section id="tab-kb" class="tab-panel">
-      <div class="kb-layout">
-        <div>
-          <div class="card upload-card">
-            <h2>Add Clinical Guideline</h2>
-            <p class="muted">Upload a <code>.md</code>, <code>.txt</code>, or <code>.pdf</code> file to index new healthcare passages immediately.</p>
-            <form id="uploadForm" class="upload-form">
-              <input id="fileInput" type="file" accept=".md,.txt,.pdf" required />
-              <button type="submit" id="uploadBtn" class="btn btn-primary">Upload &amp; Re-Index</button>
-            </form>
-            <div id="uploadStatus" class="upload-status"></div>
-          </div>
-
-          <div class="card">
-            <div class="card-header">
-              <h2>Indexed Documents</h2>
-              <span id="kbTotals" class="muted"></span>
-            </div>
-            <div id="docList" class="doc-list"></div>
-          </div>
-        </div>
-
-        <div class="card chunk-viewer">
-          <div class="card-header">
-            <h2 id="viewerTitle">Chunk Inspector</h2>
-          </div>
-          <div id="viewerBody" class="viewer-body">
-            <p class="muted">Select a document on the left to inspect its parsed sections and chunks.</p>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- TAB 3: RAG EVALS -->
-    <section id="tab-evals" class="tab-panel">
-      <div class="card eval-controls">
-        <div>
-          <h2>Healthcare RAG Evaluation Suite</h2>
-          <p class="muted">Benchmarks retrieval precision (Hit@K, MRR), clinical fact recall, citation compliance, safety abstention, and Gemini LLM-as-Judge faithfulness.</p>
-        </div>
-        <div class="eval-actions">
-          <label class="topk-label">
-            Mode
-            <select id="evalMode">
-              <option value="full" selected>Full (Gemini + LLM Judge)</option>
-              <option value="fast">Fast (Retrieval Only)</option>
-            </select>
-          </label>
-          <label class="topk-label">
-            Top-K
-            <select id="evalTopK">
-              <option value="3">3</option>
-              <option value="4" selected>4</option>
-              <option value="6">6</option>
-            </select>
-          </label>
-          <button id="runEvalBtn" class="btn btn-primary">Run Evals</button>
-        </div>
-      </div>
-
-      <div id="evalError" class="alert alert-error hidden"></div>
-      <div id="evalLoading" class="card hidden">
-        <p>Running evaluation suite across clinical test cases... Please wait.</p>
-      </div>
-
-      <div id="evalSummaryGrid" class="kpi-grid hidden"></div>
-
-      <div id="evalTableCard" class="card hidden">
-        <div class="card-header">
-          <h2>Per-Case Evaluation Results</h2>
-          <span id="evalTimestamp" class="muted"></span>
-        </div>
-        <div class="table-wrap">
-          <table class="eval-table">
-            <thead>
-              <tr>
-                <th>ID</th>
-                <th>Category</th>
-                <th>Question</th>
-                <th>Expected Source</th>
-                <th>Hit@K</th>
-                <th>Fact Recall</th>
-                <th>Judge (F / R)</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody id="evalTableBody"></tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-  </main>
 
   <script src="/static/app.js"></script>
 </body>

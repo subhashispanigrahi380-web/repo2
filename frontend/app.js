@@ -1,6 +1,29 @@
+const STORAGE_KEY = "carelens_chats_v1";
+
 const state = {
+  chats: loadChats(),
+  activeChatId: null,
   selectedDoc: null,
+  isSending: false,
 };
+
+function loadChats() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveChats() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state.chats.slice(0, 20)));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 function escapeHtml(text) {
   return String(text)
@@ -10,7 +33,7 @@ function escapeHtml(text) {
     .replace(/"/g, "&quot;");
 }
 
-function formatAnswerHtml(rawText) {
+function formatMarkdownHtml(rawText) {
   const escaped = escapeHtml(rawText);
   const withCitations = escaped.replace(
     /\[Source:\s*([^\]]+)\]/g,
@@ -54,44 +77,191 @@ async function fetchJson(url, options = {}) {
 
 async function refreshHealth() {
   const badge = document.getElementById("healthBadge");
+  const topModel = document.getElementById("topbarModel");
+  const topDocs = document.getElementById("topbarDocs");
+  const mobileTag = document.getElementById("mobileModelTag");
+
   try {
     const data = await fetchJson("/api/health");
-    badge.className = "status-pill";
-    badge.textContent = `${data.model} • ${data.documents_count} docs / ${data.chunks_count} chunks`;
-  } catch (err) {
-    badge.className = "status-pill status-error";
+    badge.className = "health-status";
+    badge.textContent = `Online • ${data.documents_count} docs / ${data.chunks_count} chunks`;
+    topModel.textContent = data.model;
+    topDocs.textContent = `${data.documents_count} docs • ${data.chunks_count} chunks`;
+    mobileTag.textContent = data.model;
+  } catch {
+    badge.className = "health-status offline";
     badge.textContent = "Backend Offline";
   }
 }
 
-function setupTabs() {
-  const buttons = document.querySelectorAll(".tab-btn");
-  const panels = document.querySelectorAll(".tab-panel");
+function switchView(viewName) {
+  document.querySelectorAll(".nav-item").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.view === viewName);
+  });
+  document.querySelectorAll(".view-panel").forEach((panel) => {
+    panel.classList.toggle("active", panel.id === `view-${viewName}`);
+  });
+  document.getElementById("sidebar").classList.remove("open");
 
-  buttons.forEach((btn) => {
+  if (viewName === "kb") loadDocuments();
+  if (viewName === "evals") loadLatestEval();
+}
+
+function getActiveChat() {
+  return state.chats.find((c) => c.id === state.activeChatId) || null;
+}
+
+function createChat(firstTitle) {
+  const chat = {
+    id: `chat_${Date.now()}`,
+    title: firstTitle.slice(0, 42),
+    messages: [],
+  };
+  state.chats.unshift(chat);
+  state.activeChatId = chat.id;
+  saveChats();
+  renderHistory();
+  return chat;
+}
+
+function renderHistory() {
+  const list = document.getElementById("chatHistoryList");
+  if (!state.chats.length) {
+    list.innerHTML = '<p class="muted" style="padding:4px 8px;">No chats yet</p>';
+    return;
+  }
+  list.innerHTML = state.chats
+    .map(
+      (chat) => `
+      <button class="history-item ${chat.id === state.activeChatId ? "active" : ""}" data-chat-id="${escapeHtml(chat.id)}">
+        ${escapeHtml(chat.title)}
+      </button>`
+    )
+    .join("");
+
+  list.querySelectorAll(".history-item").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const target = btn.dataset.tab;
-      buttons.forEach((b) => b.classList.toggle("active", b === btn));
-      panels.forEach((p) => p.classList.toggle("active", p.id === `tab-${target}`));
-      if (target === "kb") loadDocuments();
-      if (target === "evals") loadLatestEval();
+      state.activeChatId = btn.dataset.chatId;
+      switchView("chat");
+      renderHistory();
+      renderActiveChat();
     });
   });
 }
 
-async function runAsk() {
+function renderActiveChat() {
+  const chat = getActiveChat();
+  const welcome = document.getElementById("welcomeScreen");
+  const container = document.getElementById("chatMessages");
+  const scrollEl = document.getElementById("chatScroll");
+
+  if (!chat || !chat.messages.length) {
+    welcome.classList.remove("hidden");
+    container.classList.add("hidden");
+    container.innerHTML = "";
+    return;
+  }
+
+  welcome.classList.add("hidden");
+  container.classList.remove("hidden");
+
+  container.innerHTML = chat.messages
+    .map((msg, msgIdx) => {
+      if (msg.role === "user") {
+        return `
+          <div class="msg-row user">
+            <div class="user-bubble">${escapeHtml(msg.content)}</div>
+          </div>`;
+      }
+
+      if (msg.pending) {
+        return `
+          <div class="msg-row assistant">
+            <div class="assistant-avatar">+</div>
+            <div class="assistant-content">
+              <div class="typing-dots"><span></span><span></span><span></span></div>
+            </div>
+          </div>`;
+      }
+
+      const abstainHtml = msg.abstained
+        ? '<div class="abstain-box">Abstention triggered: The knowledge base lacked sufficient evidence to answer safely.</div>'
+        : "";
+
+      const chunks = msg.retrieved_chunks || [];
+      const evidenceHtml = chunks.length
+        ? `
+          <div class="msg-meta">
+            <button class="evidence-toggle" data-drawer="drawer-${msgIdx}">
+              Sources &amp; Evidence (${chunks.length})
+            </button>
+            <span class="subtle-pill">${escapeHtml(msg.model || "")} • ${msg.latency_ms || 0} ms</span>
+          </div>
+          <div id="drawer-${msgIdx}" class="evidence-drawer hidden">
+            ${chunks
+              .map(
+                (c, i) => `
+              <div class="chunk-card">
+                <div class="chunk-head">
+                  <span>#${i + 1} ${escapeHtml(c.doc_id)} • ${escapeHtml(c.section)}</span>
+                  <span>Score ${Number(c.score).toFixed(3)}</span>
+                </div>
+                <p class="chunk-text">${escapeHtml(c.text)}</p>
+              </div>`
+              )
+              .join("")}
+          </div>`
+        : "";
+
+      return `
+        <div class="msg-row assistant">
+          <div class="assistant-avatar">+</div>
+          <div class="assistant-content">
+            ${abstainHtml}
+            ${formatMarkdownHtml(msg.content)}
+            ${evidenceHtml}
+          </div>
+        </div>`;
+    })
+    .join("");
+
+  container.querySelectorAll(".evidence-toggle").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = document.getElementById(btn.dataset.drawer);
+      if (target) target.classList.toggle("hidden");
+    });
+  });
+
+  scrollEl.scrollTop = scrollEl.scrollHeight;
+}
+
+async function sendMessage(overrideText = null) {
+  if (state.isSending) return;
   const input = document.getElementById("questionInput");
   const topK = Number(document.getElementById("askTopK").value || 4);
   const askBtn = document.getElementById("askBtn");
   const errorBox = document.getElementById("qaError");
-  const resultGrid = document.getElementById("qaResultGrid");
 
-  const question = input.value.trim();
+  const question = (overrideText !== null ? overrideText : input.value).trim();
   if (question.length < 2) return;
 
   errorBox.classList.add("hidden");
+  if (overrideText === null) {
+    input.value = "";
+    autoResizeTextarea(input);
+  }
+
+  let chat = getActiveChat();
+  if (!chat) {
+    chat = createChat(question);
+  }
+
+  chat.messages.push({ role: "user", content: question });
+  chat.messages.push({ role: "assistant", pending: true });
+  renderActiveChat();
+
+  state.isSending = true;
   askBtn.disabled = true;
-  askBtn.textContent = "Thinking...";
 
   try {
     const data = await fetchJson("/api/ask", {
@@ -100,45 +270,42 @@ async function runAsk() {
       body: JSON.stringify({ question, top_k: topK }),
     });
 
-    resultGrid.classList.remove("hidden");
-    document.getElementById("abstentionBanner").classList.toggle("hidden", !data.abstained);
-
-    document.getElementById("answerMeta").innerHTML = `
-      <span class="badge">${escapeHtml(data.model)}</span>
-      <span class="badge">${escapeHtml(data.retrieval_mode)}</span>
-      <span class="badge">${data.latency_ms} ms</span>
-    `;
-    document.getElementById("answerBody").innerHTML = formatAnswerHtml(data.answer);
-
-    const citationsWrap = document.getElementById("citationsWrap");
-    if (data.citations && data.citations.length) {
-      citationsWrap.innerHTML = data.citations
-        .map((c) => `<span class="cite-pill">${escapeHtml(c.doc_id)} § ${escapeHtml(c.section)}</span>`)
-        .join("");
-    } else {
-      citationsWrap.innerHTML = '<span class="muted">No citations (abstention response).</span>';
-    }
-
-    document.getElementById("evidenceCount").textContent = `${data.retrieved_chunks.length} chunks`;
-    document.getElementById("evidenceList").innerHTML = data.retrieved_chunks
-      .map(
-        (chunk, idx) => `
-        <div class="chunk-box">
-          <div class="chunk-head">
-            <span>#${idx + 1} ${escapeHtml(chunk.doc_id)} • ${escapeHtml(chunk.section)}</span>
-            <span>Score ${chunk.score.toFixed(3)}</span>
-          </div>
-          <p class="chunk-text">${escapeHtml(chunk.text)}</p>
-        </div>`
-      )
-      .join("");
+    chat.messages.pop();
+    chat.messages.push({
+      role: "assistant",
+      content: data.answer,
+      abstained: data.abstained,
+      retrieved_chunks: data.retrieved_chunks,
+      model: data.model,
+      latency_ms: data.latency_ms,
+    });
+    saveChats();
+    renderActiveChat();
   } catch (err) {
+    chat.messages.pop();
+    renderActiveChat();
     errorBox.textContent = err.message;
     errorBox.classList.remove("hidden");
   } finally {
+    state.isSending = false;
     askBtn.disabled = false;
-    askBtn.textContent = "Ask Assistant";
   }
+}
+
+function autoResizeTextarea(el) {
+  el.style.height = "auto";
+  el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+}
+
+async function uploadFile(file) {
+  const formData = new FormData();
+  formData.append("file", file);
+  const data = await fetchJson("/api/documents/upload", {
+    method: "POST",
+    body: formData,
+  });
+  await refreshHealth();
+  return data;
 }
 
 async function loadDocuments() {
@@ -152,7 +319,7 @@ async function loadDocuments() {
         (doc) => `
         <div class="doc-item ${state.selectedDoc === doc.doc_id ? "selected" : ""}" data-doc="${escapeHtml(doc.doc_id)}">
           <div class="doc-title">${escapeHtml(doc.title)}</div>
-          <div class="doc-meta">${escapeHtml(doc.doc_id)} • ${doc.chunk_count} chunks • Sections: ${escapeHtml(doc.sections.join(", "))}</div>
+          <div class="doc-meta">${escapeHtml(doc.doc_id)} • ${doc.chunk_count} chunks • ${escapeHtml(doc.sections.join(", "))}</div>
         </div>`
       )
       .join("");
@@ -161,7 +328,7 @@ async function loadDocuments() {
       el.addEventListener("click", () => inspectDocument(el.dataset.doc));
     });
   } catch (err) {
-    listEl.innerHTML = `<p class="alert alert-error">${escapeHtml(err.message)}</p>`;
+    listEl.innerHTML = `<div class="inline-error">${escapeHtml(err.message)}</div>`;
   }
 }
 
@@ -180,7 +347,7 @@ async function inspectDocument(docId) {
     bodyEl.innerHTML = data.chunks
       .map(
         (c) => `
-        <div class="chunk-box" style="margin-bottom:10px;">
+        <div class="chunk-card" style="margin-bottom:10px;">
           <div class="chunk-head">
             <span>${escapeHtml(c.chunk_id)} • ${escapeHtml(c.section)}</span>
             <span>${c.char_count} chars</span>
@@ -190,34 +357,7 @@ async function inspectDocument(docId) {
       )
       .join("");
   } catch (err) {
-    bodyEl.innerHTML = `<p class="alert alert-error">${escapeHtml(err.message)}</p>`;
-  }
-}
-
-async function handleUpload(event) {
-  event.preventDefault();
-  const fileInput = document.getElementById("fileInput");
-  const statusEl = document.getElementById("uploadStatus");
-  const uploadBtn = document.getElementById("uploadBtn");
-  if (!fileInput.files.length) return;
-
-  const formData = new FormData();
-  formData.append("file", fileInput.files[0]);
-
-  uploadBtn.disabled = true;
-  statusEl.textContent = "Uploading and rebuilding hybrid index...";
-  try {
-    const data = await fetchJson("/api/documents/upload", {
-      method: "POST",
-      body: formData,
-    });
-    statusEl.innerHTML = `<span class="badge badge-ok">Indexed ${escapeHtml(data.uploaded)} (${data.index.chunks} total chunks)</span>`;
-    fileInput.value = "";
-    await Promise.all([loadDocuments(), refreshHealth()]);
-  } catch (err) {
-    statusEl.innerHTML = `<span class="badge badge-fail">${escapeHtml(err.message)}</span>`;
-  } finally {
-    uploadBtn.disabled = false;
+    bodyEl.innerHTML = `<div class="inline-error">${escapeHtml(err.message)}</div>`;
   }
 }
 
@@ -336,24 +476,88 @@ async function runEvals() {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-  setupTabs();
   refreshHealth();
+  renderHistory();
+  renderActiveChat();
 
-  document.getElementById("askBtn").addEventListener("click", runAsk);
-  document.getElementById("questionInput").addEventListener("keydown", (e) => {
+  document.querySelectorAll(".nav-item").forEach((btn) => {
+    btn.addEventListener("click", () => switchView(btn.dataset.view));
+  });
+
+  document.getElementById("newChatBtn").addEventListener("click", () => {
+    state.activeChatId = null;
+    switchView("chat");
+    renderHistory();
+    renderActiveChat();
+    document.getElementById("questionInput").focus();
+  });
+
+  document.getElementById("openSidebarBtn").addEventListener("click", () => {
+    document.getElementById("sidebar").classList.add("open");
+  });
+  document.getElementById("closeSidebarBtn").addEventListener("click", () => {
+    document.getElementById("sidebar").classList.remove("open");
+  });
+
+  const input = document.getElementById("questionInput");
+  input.addEventListener("input", () => autoResizeTextarea(input));
+  input.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      runAsk();
+      sendMessage();
+    }
+  });
+  document.getElementById("askBtn").addEventListener("click", () => sendMessage());
+
+  document.querySelectorAll(".starter-card").forEach((card) => {
+    card.addEventListener("click", () => sendMessage(card.dataset.q));
+  });
+
+  const quickInput = document.getElementById("quickUploadInput");
+  document.getElementById("quickUploadBtn").addEventListener("click", () => quickInput.click());
+  quickInput.addEventListener("change", async () => {
+    if (!quickInput.files.length) return;
+    const file = quickInput.files[0];
+    const errorBox = document.getElementById("qaError");
+    errorBox.classList.add("hidden");
+    try {
+      const res = await uploadFile(file);
+      let chat = getActiveChat();
+      if (!chat) chat = createChat(`Uploaded ${res.uploaded}`);
+      chat.messages.push({
+        role: "assistant",
+        content: `Uploaded and indexed **${res.uploaded}** (${res.index.chunks} total chunks in knowledge base). Ask any question about it!`,
+      });
+      saveChats();
+      renderActiveChat();
+    } catch (err) {
+      errorBox.textContent = err.message;
+      errorBox.classList.remove("hidden");
+    } finally {
+      quickInput.value = "";
     }
   });
 
-  document.querySelectorAll(".chip").forEach((chip) => {
-    chip.addEventListener("click", () => {
-      document.getElementById("questionInput").value = chip.dataset.q;
-      runAsk();
-    });
+  document.getElementById("uploadForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fileInput = document.getElementById("fileInput");
+    const statusEl = document.getElementById("uploadStatus");
+    const uploadBtn = document.getElementById("uploadBtn");
+    if (!fileInput.files.length) return;
+
+    uploadBtn.disabled = true;
+    statusEl.textContent = "Uploading and indexing...";
+    try {
+      const data = await uploadFile(fileInput.files[0]);
+      statusEl.innerHTML = `<span class="badge badge-ok">Indexed ${escapeHtml(data.uploaded)} (${data.index.chunks} total chunks)</span>`;
+      fileInput.value = "";
+      await loadDocuments();
+    } catch (err) {
+      statusEl.innerHTML = `<span class="badge badge-fail">${escapeHtml(err.message)}</span>`;
+    } finally {
+      uploadBtn.disabled = false;
+    }
   });
 
-  document.getElementById("uploadForm").addEventListener("submit", handleUpload);
   document.getElementById("runEvalBtn").addEventListener("click", runEvals);
 });
