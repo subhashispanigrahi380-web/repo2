@@ -53,6 +53,7 @@ app.add_middleware(
 class AskRequest(BaseModel):
     question: str = Field(..., min_length=2, max_length=2000)
     top_k: int = Field(default=4, ge=1, le=10)
+    strict_kb: bool = False
 
 
 class EvalRunRequest(BaseModel):
@@ -137,7 +138,7 @@ def ask_question(payload: AskRequest) -> dict[str, Any]:
     if not rag.api_key:
         raise HTTPException(status_code=503, detail="GEMINI_API_KEY is not configured.")
     try:
-        return rag.ask(payload.question.strip(), top_k=payload.top_k)
+        return rag.ask(payload.question.strip(), top_k=payload.top_k, strict_kb=payload.strict_kb)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"Gemini RAG error: {exc}") from exc
 

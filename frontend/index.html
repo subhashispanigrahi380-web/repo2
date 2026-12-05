@@ -67,7 +67,10 @@
             <span id="topbarDocs" class="subtle-pill">Loading KB...</span>
           </div>
           <div class="chat-topbar-right">
-            <span class="disclaimer-pill">Grounded strictly in Knowledge Base</span>
+            <select id="groundingMode" class="topk-select" title="Answer grounding mode">
+              <option value="hybrid" selected>Docs + Medical AI</option>
+              <option value="strict">Strict Docs Only</option>
+            </select>
           </div>
         </div>
 
@@ -75,9 +78,9 @@
           <!-- Welcome screen shown when conversation is empty -->
           <div id="welcomeScreen" class="welcome-screen">
             <div class="welcome-logo">+</div>
-            <h1>How can I help with your clinical documents?</h1>
+            <h1>How can I help with your healthcare questions?</h1>
             <p class="welcome-sub">
-              Answers are grounded in your uploaded PDFs &amp; clinical guidelines with inline citations and automatic safety abstention.
+              Ask any clinical or health question, or upload PDFs/guidelines to ground answers with inline citations.
             </p>
             <div class="starter-grid">
               <button class="starter-card" data-q="What does the Z615 Heart Health Screen report show and suggest for cardiovascular risk?">

@@ -148,7 +148,7 @@ def run_eval_suite(
 
         if mode == "full":
             time.sleep(2.5)  # Respect Gemini Free Tier RPM pacing
-            rag_out = rag.ask(question, top_k=top_k)
+            rag_out = rag.ask(question, top_k=top_k, strict_kb=True)
             answer = rag_out["answer"]
             abstained = rag_out["abstained"]
             has_citation = "[Source:" in answer or len(rag_out["citations"]) > 0

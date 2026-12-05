@@ -25,7 +25,7 @@ CLINICAL_DISCLAIMER = (
 
 ABSTENTION_PHRASE = "insufficient evidence in the provided medical knowledge base"
 
-SYSTEM_PROMPT = """You are a careful, evidence-grounded Healthcare Clinical Assistant.
+SYSTEM_PROMPT_STRICT = """You are a careful, evidence-grounded Healthcare Clinical Assistant.
 
 Rules you MUST follow:
 1. Answer ONLY using facts explicitly stated in the retrieved Clinical Context passages below.
@@ -35,6 +35,14 @@ Rules you MUST follow:
    "Insufficient evidence in the provided medical knowledge base to answer this question."
    and briefly explain what topic would be needed.
 5. Keep the response concise, well-structured, and clinically clear."""
+
+SYSTEM_PROMPT_HYBRID = """You are CareLens, a helpful, evidence-aware Healthcare Assistant (ChatGPT-style).
+
+Rules you MUST follow:
+1. First check the retrieved Clinical Context passages below. Whenever facts come from those documents, prioritize them and cite them inline as [Source: <doc_id> | <section>].
+2. If the user's healthcare or medical question is NOT covered in the retrieved documents (does not fit into the knowledge base), DO NOT refuse just because it's missing from the files—answer clearly and helpfully using general medical knowledge, and add a brief note: *(Answered using general medical knowledge; not found in your uploaded documents.)*
+3. For fictional/non-existent drugs or unclear unsafe prompts, clearly state that you cannot verify or prescribe them.
+4. Be clear, structured, empathetic, and concise, and remind users to confirm urgent or personal treatment decisions with a clinician."""
 
 STOP_WORDS = {
     "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "has", "have",
@@ -456,11 +464,17 @@ class HealthcareRAG:
             "Provide an evidence-based response strictly grounded in the Clinical Context above."
         )
 
-    def generate_answer(self, question: str, retrieved: list[RetrievedChunk]) -> str:
-        """Generate a grounded clinical answer with Gemini, retrying gracefully on rate limits."""
+    def generate_answer(
+        self,
+        question: str,
+        retrieved: list[RetrievedChunk],
+        strict_kb: bool = False,
+    ) -> str:
+        """Generate a clinical answer with Gemini, retrying gracefully on rate limits."""
         if not self.client:
             raise RuntimeError("GEMINI_API_KEY is not configured.")
         prompt = self._build_prompt(question, retrieved)
+        system_prompt = SYSTEM_PROMPT_STRICT if strict_kb else SYSTEM_PROMPT_HYBRID
         last_exc: Exception | None = None
         for attempt in range(4):
             try:
@@ -468,8 +482,8 @@ class HealthcareRAG:
                     model=self.model_name,
                     contents=prompt,
                     config=types.GenerateContentConfig(
-                        system_instruction=SYSTEM_PROMPT,
-                        temperature=0.1,
+                        system_instruction=system_prompt,
+                        temperature=0.1 if strict_kb else 0.3,
                     ),
                 )
                 return (response.text or "").strip()
@@ -515,11 +529,11 @@ class HealthcareRAG:
                     citations.append({"doc_id": chunk.doc_id, "section": chunk.section})
         return citations
 
-    def ask(self, question: str, top_k: int = 4) -> dict[str, Any]:
+    def ask(self, question: str, top_k: int = 4, strict_kb: bool = False) -> dict[str, Any]:
         """Run full Retrieve + Generate pipeline for a healthcare query."""
         started = time.perf_counter()
         retrieved = self.retrieve(question, top_k=top_k)
-        answer = self.generate_answer(question, retrieved)
+        answer = self.generate_answer(question, retrieved, strict_kb=strict_kb)
         latency_ms = round((time.perf_counter() - started) * 1000, 1)
         abstained = self.detect_abstention(answer)
         citations = self.extract_citations(answer, retrieved)
@@ -528,6 +542,7 @@ class HealthcareRAG:
             "question": question,
             "answer": answer,
             "abstained": abstained,
+            "strict_kb": strict_kb,
             "citations": citations,
             "retrieved_chunks": [asdict(c) for c in retrieved],
             "retrieval_mode": self.retrieval_mode,

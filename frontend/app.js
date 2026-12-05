@@ -57,7 +57,10 @@ function formatMarkdownHtml(rawText) {
         html += "</ul>";
         inList = false;
       }
-      if (trimmed) {
+      if (/^#{1,3}\s+/.test(trimmed)) {
+        const headingText = trimmed.replace(/^#{1,3}\s+/, "").replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+        html += `<h4 style="margin:12px 0 6px;font-size:15px;">${headingText}</h4>`;
+      } else if (trimmed) {
         html += `<p>${trimmed.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")}</p>`;
       }
     }
@@ -239,6 +242,7 @@ async function sendMessage(overrideText = null) {
   if (state.isSending) return;
   const input = document.getElementById("questionInput");
   const topK = Number(document.getElementById("askTopK").value || 4);
+  const strictKb = document.getElementById("groundingMode")?.value === "strict";
   const askBtn = document.getElementById("askBtn");
   const errorBox = document.getElementById("qaError");
 
@@ -267,7 +271,7 @@ async function sendMessage(overrideText = null) {
     const data = await fetchJson("/api/ask", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question, top_k: topK }),
+      body: JSON.stringify({ question, top_k: topK, strict_kb: strictKb }),
     });
 
     chat.messages.pop();
