@@ -1,9 +1,29 @@
 const STORAGE_KEY = "carelens_chats_v1";
+const LIVE_EVALS_KEY = "carelens_live_evals_v1";
+
+function loadLiveEvalsLocal() {
+  try {
+    const raw = localStorage.getItem(LIVE_EVALS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLiveEvalsLocal(items) {
+  try {
+    localStorage.setItem(LIVE_EVALS_KEY, JSON.stringify(items.slice(0, 50)));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 const initialChats = loadChats();
 const state = {
   chats: initialChats,
   activeChatId: initialChats.length ? initialChats[0].id : null,
+  liveEvals: loadLiveEvalsLocal(),
   selectedDoc: null,
   isSending: false,
 };
@@ -108,7 +128,10 @@ function switchView(viewName) {
   document.getElementById("sidebar").classList.remove("open");
 
   if (viewName === "kb") loadDocuments();
-  if (viewName === "evals") loadLatestEval();
+  if (viewName === "evals") {
+    loadLiveEvals();
+    loadLatestEval();
+  }
 }
 
 function getActiveChat() {
@@ -288,9 +311,19 @@ async function sendMessage(overrideText = null) {
       retrieved_chunks: data.retrieved_chunks,
       model: data.model,
       latency_ms: data.latency_ms,
+      live_eval: data.live_eval,
     });
     saveChats();
     renderActiveChat();
+
+    if (data.live_eval) {
+      state.liveEvals = [
+        data.live_eval,
+        ...state.liveEvals.filter((e) => e.id !== data.live_eval.id),
+      ].slice(0, 50);
+      saveLiveEvalsLocal(state.liveEvals);
+      renderLiveEvals();
+    }
   } catch (err) {
     chat.messages.pop();
     renderActiveChat();
@@ -449,6 +482,95 @@ function renderEvalReport(report) {
     .join("");
 }
 
+function renderLiveEvals() {
+  const kpiGrid = document.getElementById("liveKpiGrid");
+  const emptyEl = document.getElementById("liveEvalEmpty");
+  const tableWrap = document.getElementById("liveEvalTableWrap");
+  const tbody = document.getElementById("liveEvalTableBody");
+  if (!kpiGrid || !tbody) return;
+
+  const items = state.liveEvals || [];
+  if (!items.length) {
+    kpiGrid.innerHTML = "";
+    emptyEl.classList.remove("hidden");
+    tableWrap.classList.add("hidden");
+    return;
+  }
+
+  emptyEl.classList.add("hidden");
+  tableWrap.classList.remove("hidden");
+
+  const n = items.length;
+  const avgLat = (items.reduce((s, r) => s + (r.latency_ms || 0), 0) / n).toFixed(0);
+  const avgScore = (items.reduce((s, r) => s + (r.top_score || 0), 0) / n).toFixed(3);
+  const avgCov = items.reduce((s, r) => s + (r.query_coverage || 0), 0) / n;
+  const avgGround = items.reduce((s, r) => s + (r.answer_grounding || 0), 0) / n;
+  const citeRate = items.filter((r) => r.has_citation).length / n;
+
+  const liveKpis = [
+    { label: "Live Enquiries", value: String(n) },
+    { label: "Avg Latency", value: `${avgLat} ms` },
+    { label: "Avg Top Score", value: avgScore },
+    { label: "Query Coverage", value: pct(avgCov) },
+    { label: "Answer Grounding", value: pct(avgGround) },
+    { label: "Citation Rate", value: pct(citeRate) },
+  ];
+
+  kpiGrid.innerHTML = liveKpis
+    .map(
+      (k) => `
+      <div class="kpi-card">
+        <div class="kpi-label">${escapeHtml(k.label)}</div>
+        <div class="kpi-value">${escapeHtml(k.value)}</div>
+      </div>`
+    )
+    .join("");
+
+  tbody.innerHTML = items
+    .map((r) => {
+      const timeStr = r.timestamp ? new Date(r.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "—";
+      const badgeClass =
+        r.status === "Grounded"
+          ? "badge-ok"
+          : r.status === "Abstained"
+            ? "badge-warn"
+            : "badge";
+      return `
+        <tr>
+          <td>${escapeHtml(timeStr)}</td>
+          <td>${escapeHtml(r.question)}</td>
+          <td>${escapeHtml(r.mode || "—")}</td>
+          <td>${escapeHtml(r.top_source || "—")}</td>
+          <td>${Number(r.top_score || 0).toFixed(3)}</td>
+          <td>${pct(r.query_coverage)}</td>
+          <td>${pct(r.answer_grounding)}</td>
+          <td>${Math.round(r.latency_ms || 0)} ms</td>
+          <td><span class="badge ${badgeClass}">${escapeHtml(r.status || "Answered")}</span></td>
+        </tr>`;
+    })
+    .join("");
+}
+
+async function loadLiveEvals() {
+  try {
+    const data = await fetchJson("/api/evals/live");
+    const serverItems = data.enquiries || [];
+    const mergedMap = new Map();
+    for (const item of [...serverItems, ...state.liveEvals]) {
+      if (item && item.id && !mergedMap.has(item.id)) {
+        mergedMap.set(item.id, item);
+      }
+    }
+    state.liveEvals = Array.from(mergedMap.values())
+      .sort((a, b) => String(b.timestamp || "").localeCompare(String(a.timestamp || "")))
+      .slice(0, 50);
+    saveLiveEvalsLocal(state.liveEvals);
+  } catch {
+    // Keep locally persisted live evals if backend log unavailable
+  }
+  renderLiveEvals();
+}
+
 async function loadLatestEval() {
   try {
     const data = await fetchJson("/api/evals/latest");
@@ -570,4 +692,14 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.getElementById("runEvalBtn").addEventListener("click", runEvals);
+  document.getElementById("clearLiveEvalsBtn").addEventListener("click", async () => {
+    state.liveEvals = [];
+    saveLiveEvalsLocal([]);
+    renderLiveEvals();
+    try {
+      await fetchJson("/api/evals/live", { method: "DELETE" });
+    } catch {
+      // Ignore server clear errors
+    }
+  });
 });

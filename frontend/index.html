@@ -198,6 +198,38 @@
           </div>
 
           <div id="evalError" class="inline-error hidden"></div>
+
+          <!-- LIVE ENQUIRY EVALS (AUTO-UPDATED AFTER EVERY CHAT QUESTION) -->
+          <div id="liveEvalSection" class="panel-card">
+            <div class="panel-head-row">
+              <div>
+                <h3>Live Enquiry Evaluations (Auto-Updated)</h3>
+                <p class="muted">Automatically scored after every question you ask in Clinical Chat.</p>
+              </div>
+              <button id="clearLiveEvalsBtn" class="evidence-toggle" type="button">Clear Live Log</button>
+            </div>
+            <div id="liveKpiGrid" class="kpi-grid" style="margin-top:12px;"></div>
+            <div id="liveEvalEmpty" class="muted">No live enquiries recorded yet. Ask a question in Clinical Chat to see live metrics here.</div>
+            <div id="liveEvalTableWrap" class="table-wrap hidden">
+              <table class="eval-table">
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Question</th>
+                    <th>Mode</th>
+                    <th>Top Source</th>
+                    <th>Top Score</th>
+                    <th>Query Cov.</th>
+                    <th>Grounding</th>
+                    <th>Latency</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="liveEvalTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+
           <div id="evalLoading" class="panel-card hidden">
             Running evaluation suite across clinical test cases... Please wait.
           </div>

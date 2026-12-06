@@ -13,7 +13,7 @@ from typing import Any
 from google.genai import types
 
 from backend.config import settings
-from backend.rag import HealthcareRAG
+from backend.rag import STOP_WORDS, HealthcareRAG, tokenize
 
 JUDGE_PROMPT = """You are an impartial clinical RAG evaluator.
 Score the assistant's answer on two 1-to-5 criteria based ONLY on the Retrieved Context and Question.
@@ -221,6 +221,122 @@ def run_eval_suite(
         except OSError:
             pass
     return report
+
+
+def evaluate_live_enquiry(rag_out: dict[str, Any]) -> dict[str, Any]:
+    """Compute fast per-enquiry RAG metrics for a live user chat query."""
+    question = str(rag_out.get("question", ""))
+    answer = str(rag_out.get("answer", ""))
+    chunks = rag_out.get("retrieved_chunks") or []
+    citations = rag_out.get("citations") or []
+    abstained = bool(rag_out.get("abstained", False))
+    strict_kb = bool(rag_out.get("strict_kb", False))
+
+    ctx_tokens = set(tokenize(" ".join(str(c.get("text", "")) for c in chunks)))
+    q_terms = [t for t in tokenize(question) if t not in STOP_WORDS]
+    a_terms = [t for t in tokenize(answer) if t not in STOP_WORDS]
+
+    query_coverage = (
+        round(sum(1 for t in set(q_terms) if t in ctx_tokens) / len(set(q_terms)), 4)
+        if q_terms
+        else 0.0
+    )
+    answer_grounding = (
+        round(sum(1 for t in set(a_terms) if t in ctx_tokens) / len(set(a_terms)), 4)
+        if a_terms
+        else 0.0
+    )
+
+    used_general_ai = "general medical knowledge" in answer.lower()
+    has_citation = "[Source:" in answer or len(citations) > 0
+    if abstained:
+        status = "Abstained"
+    elif used_general_ai:
+        status = "General AI"
+    elif has_citation:
+        status = "Grounded"
+    else:
+        status = "Answered"
+
+    return {
+        "id": f"live_{int(time.time() * 1000)}",
+        "question": question,
+        "mode": "Strict Docs Only" if strict_kb else "Docs + Medical AI",
+        "retrieval_mode": rag_out.get("retrieval_mode"),
+        "model": rag_out.get("model"),
+        "top_source": chunks[0]["doc_id"] if chunks else None,
+        "top_score": chunks[0]["score"] if chunks else 0.0,
+        "top_rerank_score": chunks[0].get("rerank_score", 0.0) if chunks else 0.0,
+        "retrieved_count": len(chunks),
+        "query_coverage": query_coverage,
+        "answer_grounding": answer_grounding,
+        "has_citation": has_citation,
+        "abstained": abstained,
+        "status": status,
+        "latency_ms": rag_out.get("latency_ms", 0.0),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def load_live_evals(path: Path | None = None) -> dict[str, Any]:
+    """Load persisted live enquiry evaluations and compute aggregate summary metrics."""
+    target = path or settings.live_evals_path
+    records: list[dict[str, Any]] = []
+    if target.exists():
+        try:
+            loaded = json.loads(target.read_text(encoding="utf-8"))
+            if isinstance(loaded, list):
+                records = loaded
+        except (OSError, json.JSONDecodeError):
+            records = []
+
+    count = len(records)
+    if not count:
+        summary = {
+            "total_enquiries": 0,
+            "avg_latency_ms": None,
+            "avg_top_score": None,
+            "avg_query_coverage": None,
+            "avg_answer_grounding": None,
+            "citation_rate": None,
+            "abstention_count": 0,
+        }
+        return {"summary": summary, "enquiries": []}
+
+    summary = {
+        "total_enquiries": count,
+        "avg_latency_ms": round(sum(r.get("latency_ms", 0.0) for r in records) / count, 1),
+        "avg_top_score": round(sum(r.get("top_score", 0.0) for r in records) / count, 4),
+        "avg_query_coverage": round(sum(r.get("query_coverage", 0.0) for r in records) / count, 4),
+        "avg_answer_grounding": round(sum(r.get("answer_grounding", 0.0) for r in records) / count, 4),
+        "citation_rate": round(sum(1 for r in records if r.get("has_citation")) / count, 4),
+        "abstention_count": sum(1 for r in records if r.get("abstained")),
+    }
+    return {"summary": summary, "enquiries": records}
+
+
+def record_live_eval(rag_out: dict[str, Any], path: Path | None = None, max_items: int = 50) -> dict[str, Any]:
+    """Evaluate a live chat response and prepend it to the persisted live evals log."""
+    target = path or settings.live_evals_path
+    entry = evaluate_live_enquiry(rag_out)
+    current = load_live_evals(target)["enquiries"]
+    updated = [entry, *current][:max_items]
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(updated, indent=2), encoding="utf-8")
+    except OSError:
+        pass
+    return entry
+
+
+def clear_live_evals(path: Path | None = None) -> None:
+    """Clear stored live enquiry evaluations."""
+    target = path or settings.live_evals_path
+    try:
+        if target.exists():
+            target.unlink()
+    except OSError:
+        pass
 
 
 def main() -> None:

@@ -25,6 +25,7 @@ class Settings:
     cache_path: Path = (WRITABLE_DIR / "index_cache.json") if IS_VERCEL else (BASE_DIR / "data" / "index_cache.json")
     eval_dataset_path: Path = BASE_DIR / "evals" / "eval_dataset.json"
     eval_report_path: Path = (WRITABLE_DIR / "latest_report.json") if IS_VERCEL else (BASE_DIR / "evals" / "latest_report.json")
+    live_evals_path: Path = (WRITABLE_DIR / "live_evals.json") if IS_VERCEL else (BASE_DIR / "evals" / "live_evals.json")
     frontend_dir: Path = BASE_DIR / "frontend"
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "").strip()
     gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()

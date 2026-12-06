@@ -13,5 +13,6 @@ venv/
 # Generated caches & runtime artifacts
 data/index_cache.json
 evals/latest_report.json
+evals/live_evals.json
 .DS_Store
 Thumbs.db

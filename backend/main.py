@@ -15,7 +15,13 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from backend.config import settings
-from backend.evals import load_eval_dataset, run_eval_suite
+from backend.evals import (
+    clear_live_evals,
+    load_eval_dataset,
+    load_live_evals,
+    record_live_eval,
+    run_eval_suite,
+)
 from backend.rag import HealthcareRAG
 
 rag_engine: HealthcareRAG | None = None
@@ -145,14 +151,27 @@ def ask_question(payload: AskRequest) -> dict[str, Any]:
         raise HTTPException(status_code=503, detail="GEMINI_API_KEY is not configured.")
     try:
         history_dicts = [t.model_dump() for t in payload.history]
-        return rag.ask(
+        result = rag.ask(
             payload.question.strip(),
             top_k=payload.top_k,
             strict_kb=payload.strict_kb,
             history=history_dicts,
         )
+        result["live_eval"] = record_live_eval(result)
+        return result
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"Gemini RAG error: {exc}") from exc
+
+
+@app.get("/api/evals/live")
+def get_live_evals() -> dict[str, Any]:
+    return load_live_evals()
+
+
+@app.delete("/api/evals/live")
+def reset_live_evals() -> dict[str, str]:
+    clear_live_evals()
+    return {"status": "cleared"}
 
 
 @app.get("/api/evals/dataset")

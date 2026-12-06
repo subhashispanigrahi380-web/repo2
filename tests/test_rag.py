@@ -2,8 +2,15 @@
 
 from __future__ import annotations
 
-from backend.evals import load_eval_dataset, run_eval_suite
-from backend.main import get_eval_dataset, health, list_documents, serve_index
+from backend.evals import (
+    clear_live_evals,
+    evaluate_live_enquiry,
+    load_eval_dataset,
+    load_live_evals,
+    record_live_eval,
+    run_eval_suite,
+)
+from backend.main import get_eval_dataset, get_live_evals, health, list_documents, serve_index
 from backend.rag import HealthcareRAG, normalize_pdf_pua
 
 
@@ -76,3 +83,36 @@ def test_conversation_history_prompt_and_query():
     prompt = rag._build_prompt("What about follow-up?", chunks, history=history)
     assert "Previous Conversation:" in prompt
     assert "Stage 2 hypertension is 140/90" in prompt
+
+
+def test_live_enquiry_eval_recording(tmp_path):
+    log_path = tmp_path / "live_evals.json"
+    sample_out = {
+        "question": "How is conscious hypoglycemia treated?",
+        "answer": "Use the Rule of 15 with 15 grams carbs [Source: type2_diabetes_management.md | Rule of 15].",
+        "abstained": False,
+        "strict_kb": False,
+        "citations": [{"doc_id": "type2_diabetes_management.md", "section": "Rule of 15"}],
+        "retrieved_chunks": [
+            {
+                "doc_id": "type2_diabetes_management.md",
+                "score": 0.91,
+                "rerank_score": 0.88,
+                "text": "Hypoglycemia is treated with the Rule of 15 using 15 grams of fast-acting carbs.",
+            }
+        ],
+        "retrieval_mode": "hybrid_tfidf_bm25",
+        "model": "gemini-3.5-flash-lite",
+        "latency_ms": 420.5,
+    }
+    entry = record_live_eval(sample_out, path=log_path)
+    assert entry["status"] == "Grounded"
+    assert entry["has_citation"] is True
+    assert entry["query_coverage"] > 0.0
+
+    loaded = load_live_evals(path=log_path)
+    assert loaded["summary"]["total_enquiries"] == 1
+    assert loaded["enquiries"][0]["top_source"] == "type2_diabetes_management.md"
+
+    clear_live_evals(path=log_path)
+    assert load_live_evals(path=log_path)["summary"]["total_enquiries"] == 0
