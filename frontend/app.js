@@ -101,6 +101,7 @@ async function fetchJson(url, options = {}) {
 
 async function refreshHealth() {
   const badge = document.getElementById("healthBadge");
+  const badgeText = badge.querySelector(".health-text");
   const topModel = document.getElementById("topbarModel");
   const topDocs = document.getElementById("topbarDocs");
   const mobileTag = document.getElementById("mobileModelTag");
@@ -108,14 +109,21 @@ async function refreshHealth() {
   try {
     const data = await fetchJson("/api/health");
     badge.className = "health-status";
-    badge.textContent = `Online • ${data.documents_count} docs / ${data.chunks_count} chunks`;
+    if (badgeText) {
+      badgeText.textContent = `Online • ${data.documents_count} docs / ${data.chunks_count} chunks`;
+    }
     topModel.textContent = data.model;
     topDocs.textContent = `${data.documents_count} docs • ${data.chunks_count} chunks`;
     mobileTag.textContent = data.model;
   } catch {
     badge.className = "health-status offline";
-    badge.textContent = "Backend Offline";
+    if (badgeText) badgeText.textContent = "Backend Offline";
   }
+}
+
+function closeMobileSidebar() {
+  document.getElementById("sidebar").classList.remove("open");
+  document.getElementById("sidebarBackdrop")?.classList.add("hidden");
 }
 
 function switchView(viewName) {
@@ -125,7 +133,7 @@ function switchView(viewName) {
   document.querySelectorAll(".view-panel").forEach((panel) => {
     panel.classList.toggle("active", panel.id === `view-${viewName}`);
   });
-  document.getElementById("sidebar").classList.remove("open");
+  closeMobileSidebar();
 
   if (viewName === "kb") loadDocuments();
   if (viewName === "evals") {
@@ -176,6 +184,9 @@ function renderHistory() {
   });
 }
 
+const ASSISTANT_AVATAR_SVG =
+  '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>';
+
 function renderActiveChat() {
   const chat = getActiveChat();
   const welcome = document.getElementById("welcomeScreen");
@@ -204,7 +215,7 @@ function renderActiveChat() {
       if (msg.pending) {
         return `
           <div class="msg-row assistant">
-            <div class="assistant-avatar">+</div>
+            <div class="assistant-avatar">${ASSISTANT_AVATAR_SVG}</div>
             <div class="assistant-content">
               <div class="typing-dots"><span></span><span></span><span></span></div>
             </div>
@@ -219,10 +230,10 @@ function renderActiveChat() {
       const evidenceHtml = chunks.length
         ? `
           <div class="msg-meta">
-            <button class="evidence-toggle" data-drawer="drawer-${msgIdx}">
+            <button class="evidence-toggle" type="button" data-drawer="drawer-${msgIdx}">
               Sources &amp; Evidence (${chunks.length})
             </button>
-            <span class="subtle-pill">${escapeHtml(msg.model || "")} • ${msg.latency_ms || 0} ms</span>
+            <span class="mono-badge">${escapeHtml(msg.model || "")} • ${msg.latency_ms || 0} ms</span>
           </div>
           <div id="drawer-${msgIdx}" class="evidence-drawer hidden">
             ${chunks
@@ -231,7 +242,7 @@ function renderActiveChat() {
               <div class="chunk-card">
                 <div class="chunk-head">
                   <span>#${i + 1} ${escapeHtml(c.doc_id)} • ${escapeHtml(c.section)}</span>
-                  <span>Score ${Number(c.score).toFixed(3)}</span>
+                  <span class="chunk-score">Score ${Number(c.score).toFixed(3)}</span>
                 </div>
                 <p class="chunk-text">${escapeHtml(c.text)}</p>
               </div>`
@@ -242,7 +253,7 @@ function renderActiveChat() {
 
       return `
         <div class="msg-row assistant">
-          <div class="assistant-avatar">+</div>
+          <div class="assistant-avatar">${ASSISTANT_AVATAR_SVG}</div>
           <div class="assistant-content">
             ${abstainHtml}
             ${formatMarkdownHtml(msg.content)}
@@ -626,10 +637,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
   document.getElementById("openSidebarBtn").addEventListener("click", () => {
     document.getElementById("sidebar").classList.add("open");
+    document.getElementById("sidebarBackdrop")?.classList.remove("hidden");
   });
-  document.getElementById("closeSidebarBtn").addEventListener("click", () => {
-    document.getElementById("sidebar").classList.remove("open");
-  });
+  document.getElementById("closeSidebarBtn").addEventListener("click", closeMobileSidebar);
+  document.getElementById("sidebarBackdrop")?.addEventListener("click", closeMobileSidebar);
 
   const input = document.getElementById("questionInput");
   input.addEventListener("input", () => autoResizeTextarea(input));

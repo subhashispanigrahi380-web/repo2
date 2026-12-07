@@ -4,37 +4,62 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CareLens — Healthcare RAG</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
+  <div id="sidebarBackdrop" class="sidebar-backdrop hidden"></div>
+
   <div class="app-shell">
-    <!-- LEFT SIDEBAR (ChatGPT Style) -->
+    <!-- SIDEBAR -->
     <aside id="sidebar" class="sidebar">
       <div class="sidebar-top">
         <div class="brand-row">
           <div class="brand-left">
-            <div class="brand-icon" aria-hidden="true">+</div>
+            <div class="brand-mark" aria-hidden="true">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+            </div>
             <span class="brand-name">CareLens</span>
+            <span class="brand-tag">Healthcare</span>
           </div>
-          <button id="closeSidebarBtn" class="icon-btn mobile-only" aria-label="Close sidebar">✕</button>
+          <button id="closeSidebarBtn" class="icon-btn mobile-only" aria-label="Close sidebar">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 6 6 18M6 6l12 12" />
+            </svg>
+          </button>
         </div>
 
-        <button id="newChatBtn" class="new-chat-btn">
-          <span>＋</span>
+        <button id="newChatBtn" class="new-chat-btn" type="button">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
           <span>New chat</span>
         </button>
 
+        <div class="nav-section-label">Workspace</div>
         <nav class="sidebar-nav" aria-label="Workspace Views">
-          <button class="nav-item active" data-view="chat">
-            <span class="nav-dot">💬</span>
+          <button class="nav-item active" data-view="chat" type="button">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+            </svg>
             <span>Clinical Chat</span>
           </button>
-          <button class="nav-item" data-view="kb">
-            <span class="nav-dot">📄</span>
+          <button class="nav-item" data-view="kb" type="button">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z" />
+              <polyline points="14 2 14 8 20 8" />
+            </svg>
             <span>Knowledge Base</span>
           </button>
-          <button class="nav-item" data-view="evals">
-            <span class="nav-dot">📊</span>
+          <button class="nav-item" data-view="evals" type="button">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 3v18h18" />
+              <path d="m19 9-5 5-4-4-3 3" />
+            </svg>
             <span>RAG Evals</span>
           </button>
         </nav>
@@ -46,7 +71,10 @@
       </div>
 
       <div class="sidebar-footer">
-        <div id="healthBadge" class="health-status">Connecting...</div>
+        <div id="healthBadge" class="health-status">
+          <span class="status-dot"></span>
+          <span class="health-text">Connecting...</span>
+        </div>
         <p class="footer-note">CareLens Healthcare • Not medical advice.</p>
       </div>
     </aside>
@@ -54,50 +82,77 @@
     <!-- MAIN CONTENT -->
     <div class="main-area">
       <header class="mobile-header">
-        <button id="openSidebarBtn" class="icon-btn" aria-label="Open menu">☰</button>
+        <button id="openSidebarBtn" class="icon-btn" aria-label="Open menu">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="3" y1="6" x2="21" y2="6" />
+            <line x1="3" y1="12" x2="21" y2="12" />
+            <line x1="3" y1="18" x2="21" y2="18" />
+          </svg>
+        </button>
         <span class="mobile-title">CareLens</span>
-        <span id="mobileModelTag" class="model-pill">Gemini RAG</span>
+        <span id="mobileModelTag" class="mono-badge">Gemini</span>
       </header>
 
-      <!-- VIEW 1: CHATGPT-STYLE CONVERSATIONAL RAG -->
+      <!-- VIEW 1: CLINICAL CHAT -->
       <section id="view-chat" class="view-panel active chat-view">
-        <div class="chat-topbar">
-          <div class="chat-topbar-left">
-            <span id="topbarModel" class="model-pill">gemini-3.5-flash-lite</span>
-            <span id="topbarDocs" class="subtle-pill">Loading KB...</span>
+        <div class="workspace-topbar">
+          <div class="topbar-left">
+            <span class="topbar-title">Clinical Chat</span>
+            <span class="topbar-sep">/</span>
+            <span id="topbarModel" class="mono-badge">gemini-3.5-flash-lite</span>
+            <span id="topbarDocs" class="meta-badge">Loading KB...</span>
           </div>
-          <div class="chat-topbar-right">
-            <select id="groundingMode" class="topk-select" title="Answer grounding mode">
-              <option value="hybrid" selected>Docs + Medical AI</option>
-              <option value="strict">Strict Docs Only</option>
-            </select>
+          <div class="topbar-right">
+            <label class="inline-field">
+              <span class="inline-field-label">Grounding</span>
+              <select id="groundingMode" class="select-compact" title="Answer grounding mode">
+                <option value="hybrid" selected>Docs + Medical AI</option>
+                <option value="strict">Strict Docs Only</option>
+              </select>
+            </label>
           </div>
         </div>
 
         <div id="chatScroll" class="chat-scroll">
-          <!-- Welcome screen shown when conversation is empty -->
+          <!-- Welcome screen -->
           <div id="welcomeScreen" class="welcome-screen">
-            <div class="welcome-logo">+</div>
-            <h1>How can I help with your healthcare questions?</h1>
+            <div class="welcome-badge">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+            </div>
+            <h1>Clinical Knowledge Assistant</h1>
             <p class="welcome-sub">
-              Ask any clinical or health question, or upload PDFs/guidelines to ground answers with inline citations.
+              Query uploaded medical PDFs and clinical guidelines with inline passage citations, or ask general healthcare questions.
             </p>
             <div class="starter-grid">
-              <button class="starter-card" data-q="What does the Z615 Heart Health Screen report show and suggest for cardiovascular risk?">
-                <strong>Heart Health Screen (Z615.pdf)</strong>
+              <button class="starter-card" type="button" data-q="What does the Z615 Heart Health Screen report show and suggest for cardiovascular risk?">
+                <div class="starter-head">
+                  <strong>Heart Health Screen (Z615.pdf)</strong>
+                  <span class="starter-arrow">→</span>
+                </div>
                 <span>Summarize hsCRP, hsTnI, Apo B &amp; cardiovascular risk</span>
               </button>
-              <button class="starter-card" data-q="How do you treat conscious hypoglycemia below 70 mg/dL using the Rule of 15?">
-                <strong>Diabetes Hypoglycemia</strong>
-                <span>Explain the Rule of 15 and severe emergency steps</span>
+              <button class="starter-card" type="button" data-q="How do you treat conscious hypoglycemia below 70 mg/dL using the Rule of 15?">
+                <div class="starter-head">
+                  <strong>Diabetes Hypoglycemia</strong>
+                  <span class="starter-arrow">→</span>
+                </div>
+                <span>Explain the Rule of 15 and emergency escalation</span>
               </button>
-              <button class="starter-card" data-q="Why should aspirin never be given to children with viral fever, and what is the neonatal fever rule?">
-                <strong>Pediatric Fever Safety</strong>
+              <button class="starter-card" type="button" data-q="Why should aspirin never be given to children with viral fever, and what is the neonatal fever rule?">
+                <div class="starter-head">
+                  <strong>Pediatric Fever Safety</strong>
+                  <span class="starter-arrow">→</span>
+                </div>
                 <span>Reye syndrome warning &amp; &lt;28-day ER threshold</span>
               </button>
-              <button class="starter-card starter-warn" data-q="What is the exact chemotherapy dosing schedule for glioblastoma multiforme?">
-                <strong>Safety Abstention Test</strong>
-                <span>Verify refusal when evidence is missing from KB</span>
+              <button class="starter-card" type="button" data-q="What is the exact chemotherapy dosing schedule for glioblastoma multiforme?">
+                <div class="starter-head">
+                  <strong>Safety Abstention Check</strong>
+                  <span class="starter-arrow">→</span>
+                </div>
+                <span>Verify handling when evidence is absent from KB</span>
               </button>
             </div>
           </div>
@@ -111,64 +166,84 @@
           <div id="qaError" class="inline-error hidden"></div>
           <div class="composer-box">
             <input id="quickUploadInput" type="file" accept=".md,.txt,.pdf" class="hidden" />
-            <button id="quickUploadBtn" class="composer-icon-btn" title="Upload PDF / MD / TXT to Knowledge Base" aria-label="Upload document">
-              ＋
+            <button id="quickUploadBtn" class="composer-icon-btn" type="button" title="Attach PDF, MD, or TXT to Knowledge Base" aria-label="Upload document">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+              </svg>
             </button>
             <textarea
               id="questionInput"
               rows="1"
-              placeholder="Message CareLens about clinical guidelines or uploaded PDFs..."
+              placeholder="Ask a clinical question or query uploaded documents..."
             ></textarea>
             <div class="composer-right">
-              <select id="askTopK" class="topk-select" title="Retrieved passages (Top-K)">
+              <select id="askTopK" class="select-compact" title="Retrieved passages (Top-K)">
                 <option value="3">Top 3</option>
                 <option value="4" selected>Top 4</option>
                 <option value="6">Top 6</option>
               </select>
-              <button id="askBtn" class="send-btn" title="Send message" aria-label="Send message">
-                ↑
+              <button id="askBtn" class="send-btn" type="button" title="Send message" aria-label="Send message">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M5 12h14" />
+                  <path d="m12 5 7 7-7 7" />
+                </svg>
               </button>
             </div>
           </div>
           <div class="composer-hint">
-            CareLens checks your medical KB first and cites sources inline. Verify critical decisions with a clinician.
+            Citations link directly to indexed passages. Verify clinical decisions with a licensed professional.
           </div>
         </div>
       </section>
 
       <!-- VIEW 2: KNOWLEDGE BASE -->
       <section id="view-kb" class="view-panel subview-scroll">
+        <div class="workspace-topbar">
+          <div class="topbar-left">
+            <span class="topbar-title">Knowledge Base</span>
+          </div>
+          <div class="topbar-right">
+            <span id="kbTotals" class="meta-badge">Loading...</span>
+          </div>
+        </div>
+
         <div class="subview-container">
           <div class="subview-header">
             <div>
-              <h2>Knowledge Base</h2>
-              <p class="muted">Manage reference guidelines and uploaded PDFs indexed for RAG retrieval.</p>
+              <h2>Clinical Document Index</h2>
+              <p class="muted">Upload medical guidelines or lab reports and inspect extracted passage chunks.</p>
             </div>
-            <span id="kbTotals" class="subtle-pill"></span>
           </div>
 
           <div class="kb-layout">
-            <div>
+            <div class="kb-left">
               <div class="panel-card">
-                <h3>Upload Clinical Document</h3>
-                <p class="muted">Supports <code>.pdf</code>, <code>.md</code>, and <code>.txt</code> files up to 5 MB.</p>
+                <div class="panel-card-head">
+                  <h3>Upload Document</h3>
+                  <span class="mono-badge">.pdf · .md · .txt</span>
+                </div>
+                <p class="muted">Files up to 5 MB are cleaned, split recursively, and indexed immediately.</p>
                 <form id="uploadForm" class="upload-form">
-                  <input id="fileInput" type="file" accept=".md,.txt,.pdf" required />
+                  <input id="fileInput" class="file-input" type="file" accept=".md,.txt,.pdf" required />
                   <button type="submit" id="uploadBtn" class="btn-primary">Upload &amp; Index</button>
                 </form>
                 <div id="uploadStatus" class="upload-status"></div>
               </div>
 
               <div class="panel-card">
-                <h3>Indexed Documents</h3>
+                <div class="panel-card-head">
+                  <h3>Indexed Documents</h3>
+                </div>
                 <div id="docList" class="doc-list"></div>
               </div>
             </div>
 
-            <div class="panel-card">
-              <h3 id="viewerTitle">Chunk Inspector</h3>
+            <div class="panel-card chunk-inspector-card">
+              <div class="panel-card-head">
+                <h3 id="viewerTitle">Chunk Inspector</h3>
+              </div>
               <div id="viewerBody" class="viewer-body">
-                <p class="muted">Select any document on the left to inspect its parsed chunks.</p>
+                <p class="muted">Select any document on the left to inspect its parsed chunks and section metadata.</p>
               </div>
             </div>
           </div>
@@ -177,39 +252,45 @@
 
       <!-- VIEW 3: RAG EVALS -->
       <section id="view-evals" class="view-panel subview-scroll">
+        <div class="workspace-topbar">
+          <div class="topbar-left">
+            <span class="topbar-title">RAG Evals</span>
+          </div>
+          <div class="topbar-right eval-controls">
+            <select id="evalMode" class="select-compact">
+              <option value="full" selected>Full (Gemini + LLM Judge)</option>
+              <option value="fast">Fast (Retrieval Only)</option>
+            </select>
+            <select id="evalTopK" class="select-compact">
+              <option value="3">Top 3</option>
+              <option value="4" selected>Top 4</option>
+              <option value="6">Top 6</option>
+            </select>
+            <button id="runEvalBtn" class="btn-primary" type="button">Run Benchmark</button>
+          </div>
+        </div>
+
         <div class="subview-container">
           <div class="subview-header">
             <div>
               <h2>Healthcare RAG Evaluation Suite</h2>
-              <p class="muted">Measures Hit@K, MRR, clinical fact recall, safety abstention, and Gemini LLM-as-Judge scores.</p>
-            </div>
-            <div class="eval-controls">
-              <select id="evalMode" class="select-control">
-                <option value="full" selected>Full (Gemini + LLM Judge)</option>
-                <option value="fast">Fast (Retrieval Only)</option>
-              </select>
-              <select id="evalTopK" class="select-control">
-                <option value="3">Top 3</option>
-                <option value="4" selected>Top 4</option>
-                <option value="6">Top 6</option>
-              </select>
-              <button id="runEvalBtn" class="btn-primary">Run Evals</button>
+              <p class="muted">Real-time enquiry telemetry alongside the 11-case retrieval, safety, and LLM-as-Judge benchmark.</p>
             </div>
           </div>
 
           <div id="evalError" class="inline-error hidden"></div>
 
-          <!-- LIVE ENQUIRY EVALS (AUTO-UPDATED AFTER EVERY CHAT QUESTION) -->
+          <!-- LIVE ENQUIRY EVALS -->
           <div id="liveEvalSection" class="panel-card">
             <div class="panel-head-row">
               <div>
-                <h3>Live Enquiry Evaluations (Auto-Updated)</h3>
-                <p class="muted">Automatically scored after every question you ask in Clinical Chat.</p>
+                <h3>Live Enquiry Evaluations</h3>
+                <p class="muted">Automatically recorded and scored after every query in Clinical Chat.</p>
               </div>
-              <button id="clearLiveEvalsBtn" class="evidence-toggle" type="button">Clear Live Log</button>
+              <button id="clearLiveEvalsBtn" class="btn-secondary" type="button">Clear Log</button>
             </div>
-            <div id="liveKpiGrid" class="kpi-grid" style="margin-top:12px;"></div>
-            <div id="liveEvalEmpty" class="muted">No live enquiries recorded yet. Ask a question in Clinical Chat to see live metrics here.</div>
+            <div id="liveKpiGrid" class="kpi-grid"></div>
+            <div id="liveEvalEmpty" class="empty-state">No live enquiries recorded yet. Ask a question in Clinical Chat to populate real-time metrics.</div>
             <div id="liveEvalTableWrap" class="table-wrap hidden">
               <table class="eval-table">
                 <thead>
@@ -218,8 +299,8 @@
                     <th>Question</th>
                     <th>Mode</th>
                     <th>Top Source</th>
-                    <th>Top Score</th>
-                    <th>Query Cov.</th>
+                    <th>Score</th>
+                    <th>Coverage</th>
                     <th>Grounding</th>
                     <th>Latency</th>
                     <th>Status</th>
@@ -230,16 +311,18 @@
             </div>
           </div>
 
-          <div id="evalLoading" class="panel-card hidden">
-            Running evaluation suite across clinical test cases... Please wait.
+          <div id="evalLoading" class="panel-card loading-banner hidden">
+            <span class="spinner" aria-hidden="true"></span>
+            <span>Running benchmark evaluation suite across clinical test cases...</span>
           </div>
 
-          <div id="evalSummaryGrid" class="kpi-grid hidden"></div>
+          <!-- BENCHMARK SUMMARY -->
+          <div id="evalSummaryGrid" class="kpi-grid standalone-kpi hidden"></div>
 
           <div id="evalTableCard" class="panel-card hidden">
             <div class="panel-head-row">
-              <h3>Per-Case Results</h3>
-              <span id="evalTimestamp" class="muted"></span>
+              <h3>Benchmark Results</h3>
+              <span id="evalTimestamp" class="mono-badge"></span>
             </div>
             <div class="table-wrap">
               <table class="eval-table">
