@@ -54,6 +54,12 @@ function escapeHtml(text) {
     .replace(/"/g, "&quot;");
 }
 
+function formatInlineMd(str) {
+  return str
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^*])\*([^*]+?)\*(?!\*)/g, "$1<em>$2</em>");
+}
+
 function formatMarkdownHtml(rawText) {
   const escaped = escapeHtml(rawText);
   const withCitations = escaped.replace(
@@ -72,17 +78,17 @@ function formatMarkdownHtml(rawText) {
         inList = true;
       }
       const item = trimmed.replace(/^([-*]|\d+\.)\s+/, "");
-      html += `<li>${item.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")}</li>`;
+      html += `<li>${formatInlineMd(item)}</li>`;
     } else {
       if (inList) {
         html += "</ul>";
         inList = false;
       }
       if (/^#{1,3}\s+/.test(trimmed)) {
-        const headingText = trimmed.replace(/^#{1,3}\s+/, "").replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
-        html += `<h4 style="margin:12px 0 6px;font-size:15px;">${headingText}</h4>`;
+        const headingText = formatInlineMd(trimmed.replace(/^#{1,3}\s+/, ""));
+        html += `<h4>${headingText}</h4>`;
       } else if (trimmed) {
-        html += `<p>${trimmed.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")}</p>`;
+        html += `<p>${formatInlineMd(trimmed)}</p>`;
       }
     }
   }

@@ -590,15 +590,17 @@ code {
 }
 
 .cite-pill {
-  display: inline-block;
+  display: inline;
   font-family: var(--font-mono);
   background: var(--accent-bg);
   color: var(--accent);
   border: 1px solid var(--accent-border);
   border-radius: 4px;
-  padding: 0 5px;
+  padding: 1px 5px;
   font-size: 11.5px;
   font-weight: 500;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
 
 .abstain-box {
@@ -672,8 +674,11 @@ code {
   margin-bottom: 6px;
 }
 
-.chunk-score {
+.chunk-score,
+.chunk-head span:last-child {
   color: var(--accent);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .chunk-text {
@@ -1152,7 +1157,15 @@ code {
     display: flex;
   }
   .workspace-topbar {
-    padding: 0 14px;
+    height: auto;
+    min-height: 44px;
+    padding: 8px 14px;
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  #topbarModel,
+  .topbar-sep {
+    display: none;
   }
   .chat-scroll,
   .composer-wrap,
