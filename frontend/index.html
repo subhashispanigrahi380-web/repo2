@@ -284,12 +284,31 @@
           <div id="liveEvalSection" class="panel-card">
             <div class="panel-head-row">
               <div>
-                <h3>Live Enquiry Evaluations</h3>
+                <div class="head-badge-row">
+                  <h3>Live Enquiry Evaluations</h3>
+                  <span class="mono-badge">Genuine Live Data</span>
+                </div>
                 <p class="muted">Automatically recorded and scored after every query in Clinical Chat.</p>
               </div>
               <button id="clearLiveEvalsBtn" class="btn-secondary" type="button">Clear Log</button>
             </div>
             <div id="liveKpiGrid" class="kpi-grid"></div>
+            <div id="liveChartsGrid" class="charts-grid hidden">
+              <div class="chart-box">
+                <div class="chart-head">
+                  <span>Response Latency Distribution (ms)</span>
+                  <span id="liveLatencyStats" class="mono-badge"></span>
+                </div>
+                <div id="liveLatencyChart" class="chart-canvas"></div>
+              </div>
+              <div class="chart-box">
+                <div class="chart-head">
+                  <span>Outcome &amp; Source Distribution</span>
+                  <button id="liveFilterResetBtn" class="link-btn hidden" type="button">Show all</button>
+                </div>
+                <div id="liveDistributionChart" class="dist-list"></div>
+              </div>
+            </div>
             <div id="liveEvalEmpty" class="empty-state">No live enquiries recorded yet. Ask a question in Clinical Chat to populate real-time metrics.</div>
             <div id="liveEvalTableWrap" class="table-wrap hidden">
               <table class="eval-table">
@@ -321,9 +340,19 @@
 
           <div id="evalTableCard" class="panel-card hidden">
             <div class="panel-head-row">
-              <h3>Benchmark Results</h3>
-              <span id="evalTimestamp" class="mono-badge"></span>
+              <div>
+                <div class="head-badge-row">
+                  <h3>Benchmark Results</h3>
+                  <span id="evalDataOrigin" class="mono-badge">Curated Benchmark</span>
+                </div>
+                <p class="muted">Click any category bar below to filter test cases.</p>
+              </div>
+              <div class="eval-head-right">
+                <button id="benchFilterResetBtn" class="link-btn hidden" type="button">Show all</button>
+                <span id="evalTimestamp" class="mono-badge"></span>
+              </div>
             </div>
+            <div id="benchCategoryChart" class="cat-chart-grid"></div>
             <div class="table-wrap">
               <table class="eval-table">
                 <thead>

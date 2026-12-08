@@ -24,6 +24,9 @@ const state = {
   chats: initialChats,
   activeChatId: initialChats.length ? initialChats[0].id : null,
   liveEvals: loadLiveEvalsLocal(),
+  liveStatusFilter: null,
+  benchCategoryFilter: null,
+  latestReport: null,
   selectedDoc: null,
   isSending: false,
 };
@@ -429,19 +432,41 @@ function scoreOutOf5(val) {
   return val === null || val === undefined ? "—" : `${val.toFixed(2)} / 5`;
 }
 
+function computeNumericStats(values) {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const n = sorted.length;
+  const mean = sorted.reduce((a, b) => a + b, 0) / n;
+  const mid = Math.floor(n / 2);
+  const p50 = n % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  const p95Idx = Math.min(n - 1, Math.max(0, Math.ceil(0.95 * n) - 1));
+  return { min: sorted[0], p50, mean, p95: sorted[p95Idx], max: sorted[n - 1] };
+}
+
 function renderEvalReport(report) {
   if (!report) return;
+  state.latestReport = report;
   const s = report.summary;
   const summaryGrid = document.getElementById("evalSummaryGrid");
   const tableCard = document.getElementById("evalTableCard");
   const tbody = document.getElementById("evalTableBody");
+  const catChart = document.getElementById("benchCategoryChart");
+  const originEl = document.getElementById("evalDataOrigin");
+  const resetBtn = document.getElementById("benchFilterResetBtn");
 
   summaryGrid.classList.remove("hidden");
   tableCard.classList.remove("hidden");
   document.getElementById("evalTimestamp").textContent = `Mode: ${s.mode} • ${s.duration_seconds}s`;
+  if (originEl) {
+    originEl.textContent = s.data_origin || `Curated Benchmark (${s.mode})`;
+  }
+
+  const failedCases = s.failed_cases ?? (s.total_cases - s.passed_cases);
+  const failRate = s.failure_rate ?? (s.total_cases ? failedCases / s.total_cases : 0);
 
   const kpis = [
     { label: "Pass Rate", value: `${pct(s.pass_rate)} (${s.passed_cases}/${s.total_cases})` },
+    { label: "Failure Rate", value: `${pct(failRate)} (${failedCases}/${s.total_cases})` },
     { label: "Retrieval Hit@K", value: pct(s.hit_at_k) },
     { label: "Retrieval MRR", value: s.mrr !== null && s.mrr !== undefined ? s.mrr.toFixed(3) : "—" },
     { label: "Answer Fact Recall", value: pct(s.answer_fact_recall) },
@@ -459,7 +484,57 @@ function renderEvalReport(report) {
     )
     .join("");
 
-  tbody.innerHTML = report.results
+  // Dynamic category breakdown computed from report.results
+  const catGroups = new Map();
+  for (const r of report.results || []) {
+    const cat = r.category || "General";
+    if (!catGroups.has(cat)) catGroups.set(cat, []);
+    catGroups.get(cat).push(r);
+  }
+  const catEntries = Array.from(catGroups.entries()).map(([cat, rows]) => {
+    const passCount = rows.filter((x) => x.passed).length;
+    const recalls = rows
+      .map((x) => x.answer_fact_recall ?? x.context_fact_recall)
+      .filter((v) => v !== null && v !== undefined);
+    const avgRec = recalls.length ? recalls.reduce((a, b) => a + b, 0) / recalls.length : null;
+    return { cat, total: rows.length, passed: passCount, passRate: passCount / rows.length, avgRec };
+  });
+
+  if (catChart) {
+    catChart.innerHTML = catEntries
+      .map(
+        (c) => `
+        <button class="cat-bar-card ${state.benchCategoryFilter === c.cat ? "active" : ""}" type="button" data-cat="${escapeHtml(c.cat)}">
+          <div class="cat-bar-top">
+            <span>${escapeHtml(c.cat)}</span>
+            <span>${c.passed}/${c.total}</span>
+          </div>
+          <div class="dist-track">
+            <div class="dist-fill ${c.passRate === 1 ? "accent" : "warn"}" style="width:${Math.round(c.passRate * 100)}%"></div>
+          </div>
+          <div class="cat-bar-sub">Pass ${pct(c.passRate)}${c.avgRec !== null ? ` • Recall ${pct(c.avgRec)}` : ""}</div>
+        </button>`
+      )
+      .join("");
+
+    catChart.querySelectorAll(".cat-bar-card").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const chosen = btn.dataset.cat;
+        state.benchCategoryFilter = state.benchCategoryFilter === chosen ? null : chosen;
+        renderEvalReport(state.latestReport);
+      });
+    });
+  }
+
+  if (resetBtn) {
+    resetBtn.classList.toggle("hidden", !state.benchCategoryFilter);
+  }
+
+  const visibleResults = state.benchCategoryFilter
+    ? (report.results || []).filter((r) => (r.category || "General") === state.benchCategoryFilter)
+    : report.results || [];
+
+  tbody.innerHTML = visibleResults
     .map((r) => {
       const hitCell = r.should_abstain
         ? '<span class="badge badge-warn">Out-of-scope</span>'
@@ -504,6 +579,11 @@ function renderLiveEvals() {
   const emptyEl = document.getElementById("liveEvalEmpty");
   const tableWrap = document.getElementById("liveEvalTableWrap");
   const tbody = document.getElementById("liveEvalTableBody");
+  const chartsGrid = document.getElementById("liveChartsGrid");
+  const latChart = document.getElementById("liveLatencyChart");
+  const latStatsEl = document.getElementById("liveLatencyStats");
+  const distChart = document.getElementById("liveDistributionChart");
+  const resetBtn = document.getElementById("liveFilterResetBtn");
   if (!kpiGrid || !tbody) return;
 
   const items = state.liveEvals || [];
@@ -511,22 +591,26 @@ function renderLiveEvals() {
     kpiGrid.innerHTML = "";
     emptyEl.classList.remove("hidden");
     tableWrap.classList.add("hidden");
+    chartsGrid?.classList.add("hidden");
     return;
   }
 
   emptyEl.classList.add("hidden");
   tableWrap.classList.remove("hidden");
+  chartsGrid?.classList.remove("hidden");
 
   const n = items.length;
-  const avgLat = (items.reduce((s, r) => s + (r.latency_ms || 0), 0) / n).toFixed(0);
+  const latStats = computeNumericStats(items.map((r) => Number(r.latency_ms || 0)));
   const avgScore = (items.reduce((s, r) => s + (r.top_score || 0), 0) / n).toFixed(3);
   const avgCov = items.reduce((s, r) => s + (r.query_coverage || 0), 0) / n;
   const avgGround = items.reduce((s, r) => s + (r.answer_grounding || 0), 0) / n;
   const citeRate = items.filter((r) => r.has_citation).length / n;
+  const successRate = items.filter((r) => !r.error).length / n;
 
   const liveKpis = [
     { label: "Live Enquiries", value: String(n) },
-    { label: "Avg Latency", value: `${avgLat} ms` },
+    { label: "Success Rate", value: pct(successRate) },
+    { label: "P50 / P95 Latency", value: `${Math.round(latStats.p50)} / ${Math.round(latStats.p95)} ms` },
     { label: "Avg Top Score", value: avgScore },
     { label: "Query Coverage", value: pct(avgCov) },
     { label: "Answer Grounding", value: pct(avgGround) },
@@ -543,7 +627,86 @@ function renderLiveEvals() {
     )
     .join("");
 
-  tbody.innerHTML = items
+  // SVG latency bar chart (chronological order, up to 16 most recent enquiries)
+  if (latChart && latStatsEl) {
+    latStatsEl.textContent = `Min ${Math.round(latStats.min)} · Mean ${Math.round(latStats.mean)} · Max ${Math.round(latStats.max)} ms`;
+    const recent = [...items].slice(0, 16).reverse();
+    const maxLat = Math.max(...recent.map((r) => Number(r.latency_ms || 0)), 1);
+    const barW = 100 / recent.length;
+    const barsSvg = recent
+      .map((r, idx) => {
+        const val = Number(r.latency_ms || 0);
+        const h = Math.max(6, Math.round((val / maxLat) * 86));
+        const y = 96 - h;
+        const x = idx * barW + barW * 0.16;
+        const w = Math.max(2, barW * 0.68);
+        const fill = r.status === "Grounded" ? "#0f766e" : r.status === "Abstained" ? "#d97706" : "#18181b";
+        const tip = `${r.question.slice(0, 60)} — ${Math.round(val)} ms (${r.status})`;
+        return `<rect x="${x.toFixed(2)}%" y="${y}" width="${w.toFixed(2)}%" height="${h}" rx="2" fill="${fill}"><title>${escapeHtml(tip)}</title></rect>`;
+      })
+      .join("");
+    latChart.innerHTML = `
+      <svg viewBox="0 0 400 104" preserveAspectRatio="none" style="width:100%;height:108px;display:block;">
+        <line x1="0" y1="96" x2="400" y2="96" stroke="#e4e4e7" stroke-width="1" />
+        ${barsSvg}
+      </svg>`;
+  }
+
+  // Interactive Outcome & Top Source distribution bars
+  if (distChart) {
+    const statusCounts = new Map();
+    const sourceCounts = new Map();
+    for (const r of items) {
+      const st = r.status || "Answered";
+      statusCounts.set(st, (statusCounts.get(st) || 0) + 1);
+      const src = r.top_source || "None";
+      sourceCounts.set(src, (sourceCounts.get(src) || 0) + 1);
+    }
+
+    const statusRows = Array.from(statusCounts.entries())
+      .map(([st, count]) => {
+        const ratio = count / n;
+        const cls = st === "Grounded" ? "accent" : st === "Abstained" ? "warn" : "";
+        return `
+          <div class="dist-row ${state.liveStatusFilter === st ? "active" : ""}" data-status="${escapeHtml(st)}">
+            <div class="dist-meta"><span>Status: ${escapeHtml(st)}</span><span>${count} (${pct(ratio)})</span></div>
+            <div class="dist-track"><div class="dist-fill ${cls}" style="width:${Math.round(ratio * 100)}%"></div></div>
+          </div>`;
+      })
+      .join("");
+
+    const topSources = Array.from(sourceCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([src, count]) => {
+        const ratio = count / n;
+        return `
+          <div class="dist-row">
+            <div class="dist-meta"><span>Top Source: ${escapeHtml(src)}</span><span>${count} (${pct(ratio)})</span></div>
+            <div class="dist-track"><div class="dist-fill" style="width:${Math.round(ratio * 100)}%"></div></div>
+          </div>`;
+      })
+      .join("");
+
+    distChart.innerHTML = statusRows + topSources;
+    distChart.querySelectorAll("[data-status]").forEach((row) => {
+      row.addEventListener("click", () => {
+        const st = row.dataset.status;
+        state.liveStatusFilter = state.liveStatusFilter === st ? null : st;
+        renderLiveEvals();
+      });
+    });
+  }
+
+  if (resetBtn) {
+    resetBtn.classList.toggle("hidden", !state.liveStatusFilter);
+  }
+
+  const visibleItems = state.liveStatusFilter
+    ? items.filter((r) => (r.status || "Answered") === state.liveStatusFilter)
+    : items;
+
+  tbody.innerHTML = visibleItems
     .map((r) => {
       const timeStr = r.timestamp ? new Date(r.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "—";
       const badgeClass =
@@ -709,6 +872,14 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.getElementById("runEvalBtn").addEventListener("click", runEvals);
+  document.getElementById("liveFilterResetBtn")?.addEventListener("click", () => {
+    state.liveStatusFilter = null;
+    renderLiveEvals();
+  });
+  document.getElementById("benchFilterResetBtn")?.addEventListener("click", () => {
+    state.benchCategoryFilter = null;
+    renderEvalReport(state.latestReport);
+  });
   document.getElementById("clearLiveEvalsBtn").addEventListener("click", async () => {
     state.liveEvals = [];
     saveLiveEvalsLocal([]);

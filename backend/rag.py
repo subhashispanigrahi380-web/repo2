@@ -245,8 +245,16 @@ def recursive_split_text(
                 chunks.extend(recursive_split_text(unit, max_chars, overlap, next_seps))
                 current = ""
             else:
-                tail = current[-overlap:].strip() if current and overlap > 0 else ""
-                current = f"{tail}{sep}{unit}".strip() if tail and len(tail) + len(unit) + len(sep) <= max_chars else unit
+                tail = ""
+                if current and overlap > 0:
+                    raw_tail = current[-overlap:]
+                    ws_idx = raw_tail.find(" ")
+                    tail = raw_tail[ws_idx + 1 :].strip() if ws_idx != -1 else raw_tail.strip()
+                current = (
+                    f"{tail}{sep}{unit}".strip()
+                    if tail and len(tail) + len(unit) + len(sep) <= max_chars
+                    else unit
+                )
 
     if current.strip():
         chunks.append(current.strip())
@@ -282,7 +290,7 @@ def parse_document_into_chunks(path: Path) -> list[Chunk]:
         chunks: list[Chunk] = []
         idx = 0
         for page_num, page_text in extract_pdf_pages(path):
-            for part in recursive_split_text(page_text):
+            for part in recursive_split_text(page_text, max_chars=950, overlap=180):
                 idx += 1
                 contextual_text = f"{title} — Page {page_num}\n{part}"
                 chunks.append(
@@ -605,10 +613,11 @@ class HealthcareRAG:
         prompt = self._build_prompt(question, retrieved, history=history)
         system_prompt = SYSTEM_PROMPT_STRICT if strict_kb else SYSTEM_PROMPT_HYBRID
         last_exc: Exception | None = None
-        for attempt in range(4):
+        fallback_models = [self.model_name, self.model_name, "gemini-3.5-flash", "gemini-3.5-flash"]
+        for attempt, model_candidate in enumerate(fallback_models):
             try:
                 response = self.client.models.generate_content(
-                    model=self.model_name,
+                    model=model_candidate,
                     contents=prompt,
                     config=types.GenerateContentConfig(
                         system_instruction=system_prompt,
@@ -619,8 +628,11 @@ class HealthcareRAG:
             except Exception as exc:  # noqa: BLE001
                 last_exc = exc
                 msg = str(exc)
-                if ("429" in msg or "RESOURCE_EXHAUSTED" in msg) and attempt < 3:
-                    time.sleep(5 * (attempt + 1))
+                transient = any(
+                    tok in msg for tok in ("429", "RESOURCE_EXHAUSTED", "503", "UNAVAILABLE")
+                )
+                if transient and attempt < len(fallback_models) - 1:
+                    time.sleep(2 * (attempt + 1))
                     continue
                 raise
         raise last_exc or RuntimeError("Gemini generation failed.")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import time
 from datetime import datetime, timezone
@@ -193,14 +194,71 @@ def run_eval_suite(
     def avg(vals: list[float]) -> float | None:
         return round(sum(vals) / len(vals), 4) if vals else None
 
+    def numeric_stats(vals: list[float]) -> dict[str, float] | None:
+        if not vals:
+            return None
+        ordered = sorted(vals)
+        n = len(ordered)
+        mean = sum(ordered) / n
+        mid = n // 2
+        p50 = ordered[mid] if n % 2 == 1 else (ordered[mid - 1] + ordered[mid]) / 2.0
+        p95_idx = min(n - 1, max(0, math.ceil(0.95 * n) - 1))
+        variance = sum((x - mean) ** 2 for x in ordered) / n
+        return {
+            "min": round(ordered[0], 2),
+            "p50": round(p50, 2),
+            "mean": round(mean, 2),
+            "p95": round(ordered[p95_idx], 2),
+            "max": round(ordered[-1], 2),
+            "std_dev": round(math.sqrt(variance), 2),
+        }
+
     passed_count = sum(1 for r in results if r["passed"])
+    failed_count = len(results) - passed_count
+    pass_rate = round(passed_count / len(results), 4) if results else 0.0
+    latencies = [float(r["latency_ms"]) for r in results if r.get("latency_ms") is not None]
+    top_scores = [float(r["top_score"]) for r in results if r.get("top_score") is not None]
+
+    cat_map: dict[str, list[dict[str, Any]]] = {}
+    for r in results:
+        cat_map.setdefault(r.get("category", "General"), []).append(r)
+    category_breakdown = []
+    for cat, items in cat_map.items():
+        c_pass = sum(1 for i in items if i["passed"])
+        recalls = [
+            float(i["answer_fact_recall"])
+            for i in items
+            if i.get("answer_fact_recall") is not None
+        ] or [
+            float(i["context_fact_recall"])
+            for i in items
+            if i.get("context_fact_recall") is not None
+        ]
+        category_breakdown.append(
+            {
+                "category": cat,
+                "total": len(items),
+                "passed": c_pass,
+                "failed": len(items) - c_pass,
+                "pass_rate": round(c_pass / len(items), 4),
+                "avg_recall": avg(recalls),
+            }
+        )
+
     summary = {
         "mode": mode,
         "retrieval_mode": rag.retrieval_mode,
         "model": rag.model_name if mode == "full" else None,
+        "data_origin": (
+            "Curated Clinical Benchmark (eval_dataset.json) + Live Gemini API"
+            if mode == "full"
+            else "Curated Clinical Benchmark (eval_dataset.json) + Local Retrieval"
+        ),
         "total_cases": len(results),
         "passed_cases": passed_count,
-        "pass_rate": round(passed_count / len(results), 4) if results else 0.0,
+        "failed_cases": failed_count,
+        "pass_rate": pass_rate,
+        "failure_rate": round(failed_count / len(results), 4) if results else 0.0,
         "hit_at_k": avg(retrieval_hits),
         "mrr": avg(mrr_scores),
         "context_fact_recall": avg(context_recalls),
@@ -209,6 +267,9 @@ def run_eval_suite(
         "abstention_accuracy": avg(abstention_checks),
         "avg_faithfulness": avg(faithfulness_scores),
         "avg_relevance": avg(relevance_scores),
+        "latency_stats": numeric_stats(latencies),
+        "top_score_stats": numeric_stats(top_scores),
+        "category_breakdown": category_breakdown,
         "duration_seconds": round(time.perf_counter() - started, 2),
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
@@ -300,17 +361,41 @@ def load_live_evals(path: Path | None = None) -> dict[str, Any]:
             "avg_answer_grounding": None,
             "citation_rate": None,
             "abstention_count": 0,
+            "latency_stats": None,
+            "status_distribution": {},
+            "source_distribution": {},
         }
         return {"summary": summary, "enquiries": []}
 
+    latencies = sorted(float(r.get("latency_ms", 0.0)) for r in records)
+    mid = count // 2
+    p50_lat = latencies[mid] if count % 2 == 1 else (latencies[mid - 1] + latencies[mid]) / 2.0
+    p95_lat = latencies[min(count - 1, max(0, math.ceil(0.95 * count) - 1))]
+    status_dist: dict[str, int] = {}
+    source_dist: dict[str, int] = {}
+    for r in records:
+        st = str(r.get("status", "Answered"))
+        status_dist[st] = status_dist.get(st, 0) + 1
+        src = str(r.get("top_source") or "None")
+        source_dist[src] = source_dist.get(src, 0) + 1
+
     summary = {
         "total_enquiries": count,
-        "avg_latency_ms": round(sum(r.get("latency_ms", 0.0) for r in records) / count, 1),
+        "avg_latency_ms": round(sum(latencies) / count, 1),
         "avg_top_score": round(sum(r.get("top_score", 0.0) for r in records) / count, 4),
         "avg_query_coverage": round(sum(r.get("query_coverage", 0.0) for r in records) / count, 4),
         "avg_answer_grounding": round(sum(r.get("answer_grounding", 0.0) for r in records) / count, 4),
         "citation_rate": round(sum(1 for r in records if r.get("has_citation")) / count, 4),
         "abstention_count": sum(1 for r in records if r.get("abstained")),
+        "latency_stats": {
+            "min": round(latencies[0], 1),
+            "p50": round(p50_lat, 1),
+            "mean": round(sum(latencies) / count, 1),
+            "p95": round(p95_lat, 1),
+            "max": round(latencies[-1], 1),
+        },
+        "status_distribution": status_dist,
+        "source_distribution": source_dist,
     }
     return {"summary": summary, "enquiries": records}
 
